@@ -35,6 +35,7 @@ const SIZE_ID = '__vue-devtools-component-inspector__size__'
 const INSPECT_DOM_TARGET = '__VUE_DEVTOOLS_INSPECT_DOM_TARGET__'
 const MAX_EXPOSED_INSTANCES = 5
 const MAX_BOUNDS_NODES = 128
+const PRESS_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup'] as const
 
 interface CachedOverlayElements {
   document: Document
@@ -94,6 +95,7 @@ export function inspectComponentInPage(
       inspectedWindow.removeEventListener('mouseover', onMouseOver, true)
       inspectedWindow.removeEventListener('click', onClick, true)
       inspectedWindow.removeEventListener('keydown', onKeyDown, true)
+      for (const type of PRESS_EVENTS) inspectedWindow.removeEventListener(type, onPress, true)
       removeOverlay(inspectedDocument)
 
       if (activeInspection?.cancel === cancel) activeInspection = undefined
@@ -126,6 +128,14 @@ export function inspectComponentInPage(
       scheduleFrameReset()
     }
 
+    // Menus open and focus moves on press; swallow press and release like the click.
+    function onPress(event: MouseEvent) {
+      if (!findComponentRecord(runtime, vaporNodes, event)) return
+
+      event.preventDefault()
+      event.stopPropagation()
+    }
+
     function onClick(event: MouseEvent) {
       // Hover lookups are throttled; the click must see nodes mounted since then.
       vaporNodes.invalidate()
@@ -150,6 +160,7 @@ export function inspectComponentInPage(
     inspectedWindow.addEventListener('mouseover', onMouseOver, true)
     inspectedWindow.addEventListener('click', onClick, true)
     inspectedWindow.addEventListener('keydown', onKeyDown, true)
+    for (const type of PRESS_EVENTS) inspectedWindow.addEventListener(type, onPress, true)
     void closeDockPanelForInspection()
       .then((restore) => {
         if (settled) {
