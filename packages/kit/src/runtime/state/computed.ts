@@ -4,6 +4,7 @@ import {
   readObjectValue,
   readUnknownProperty,
   asDependencyLink,
+  asTraceObject,
 } from './shared'
 import { createNotAccessedComputedCustomValue, isComputedRef } from '../../codec'
 import type { DependencyLink } from './shared'
@@ -94,36 +95,37 @@ function findComputedRefSample(record: Record<string, unknown>): object | undefi
   if (fromRender) return fromRender
 
   const scope = readObject(record, 'scope')
-  const effects = scope ? readUnknownProperty(scope, 'effects') : undefined
-  if (!Array.isArray(effects)) return
-
-  for (const effect of effects) {
-    if (effect == null || typeof effect !== 'object') continue
-    const found = findComputedRefInEffect(effect)
-    if (found) return found
+  if (!scope) return
+  // Vue 3.5 stores effects in an array. Vue 3.6 links effects and refs read
+  // directly in the active scope through scope.deps.
+  const effects = readUnknownProperty(scope, 'effects')
+  for (const effect of Array.isArray(effects) ? effects : subscriberDependencies(scope)) {
+    const sample = findComputedRefInEffect(effect)
+    if (sample) return sample
   }
 }
 
 function findComputedRefInEffect(effect: object | undefined): object | undefined {
   if (!effect) return
+  if (isComputedRef(effect)) return effect
+  for (const dep of subscriberDependencies(effect)) {
+    if (isComputedRef(dep)) return dep
+    const computed = readObject(asTraceObject(dep), 'computed')
+    if (isComputedRef(computed)) return computed
+  }
+}
 
-  const deps = readUnknownProperty(effect, 'deps')
+function* subscriberDependencies(subscriber: object): Iterable<unknown> {
+  const deps = readUnknownProperty(subscriber, 'deps')
   if (Array.isArray(deps)) {
-    for (const dep of deps) {
-      if (dep == null || typeof dep !== 'object') continue
-      const computed = readObject(dep, 'computed')
-      if (computed && isComputedRef(computed)) return computed
-    }
+    yield* deps
     return
   }
 
-  let link = asDependencyLink(deps)
   const seen = new Set<DependencyLink>()
-  while (link && !seen.has(link)) {
+  for (let link = asDependencyLink(deps); link && !seen.has(link); link = link.nextDep) {
     seen.add(link)
-    const computed = readObject(readObject(link, 'dep') ?? {}, 'computed')
-    if (computed && isComputedRef(computed)) return computed
-    link = link.nextDep
+    if (link.dep) yield link.dep
   }
 }
 
