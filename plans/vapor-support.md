@@ -242,15 +242,17 @@ Vapor nodes have no back-reference.
       directly to a computed, alongside Vue 3.5's `link.dep.computed`.
       Test: `tests/unit/runtime/computed-recompute.test.ts`.
       In rc.14, neither `instance.renderEffects` nor `scope.effects` exists; Vapor render
-      effects are reachable through `scope.deps`. `collectLiveComputedRefs` only serves
-      Options API computed, which Vapor does not support, so no Vapor scan is needed.
+      effects are reachable through `scope.deps`. Vapor resolves its computed refs directly
+      from setup bindings.
 - [x] Options API computed snapshots on Vue 3.6 show the cached value when the template, a
       watcher, or a direct read in the component's active scope (such as `created`) accessed it.
       With no other computed sample, a method-only read outside the scope still appears as
       `not accessed`, as does a `created`-only read on Vue 3.5.
       Test: `tests/unit/runtime/computed-not-accessed.test.ts`.
-- [ ] Resolve the exact Options API computed ref for the requested key during manual recompute.
-      Matching candidates by declaration order can recompute a different property.
+- [x] Manual recompute uses the same computed sample as the snapshot to capture the exact
+      ref returned by the requested `ctx[key]` getter. If no sample is available (for example,
+      after a method-only read outside the active scope), the command fails without evaluating
+      a computed getter.
 - [ ] Notify page subscribers after forcing a computed to recompute on Vue 3.6. The kit only
       calls `dep.trigger`, so the cached value can change while the page still shows the old value.
 
