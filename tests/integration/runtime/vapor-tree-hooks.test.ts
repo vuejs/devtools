@@ -1,9 +1,16 @@
 // @vitest-environment happy-dom
 
-import type { ComponentTreeNodeSnapshot } from '../../../packages/kit/src/protocol'
+import type {
+  ComponentTreeNodeSnapshot,
+  ComponentTreePatch,
+} from '../../../packages/kit/src/protocol'
 import type { InstalledDevtoolsHook } from '../../../packages/kit/src/hook/install'
 import type { DevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
+import { compileFunction } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { compileTemplate } from 'vue-3.6/compiler-sfc'
+import ts from 'typescript'
+import * as Vue from 'vue-3.6/dist/vue.runtime-with-vapor.esm-browser.js'
 // The package root resolves to a Node build without Vapor; the browser bundle includes it.
 import {
   createComponent,
@@ -64,7 +71,81 @@ async function settle() {
   await runtime!.scheduler.flush()
 }
 
+function compileVaporRender(source: string) {
+  const { code, errors } = compileTemplate({
+    source,
+    filename: 'Transitions.vue',
+    id: 'transitions',
+    vapor: true,
+  })
+  expect(errors).toEqual([])
+  // Give the generated module the same Vue instance that owns the devtools hook.
+  const { outputText } = ts.transpileModule(code, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext },
+  })
+  const compiled: Pick<Vue.VaporComponentOptions, 'render'> = {}
+  compileFunction(outputText, ['require', 'exports'])(() => Vue, compiled)
+  return compiled.render
+}
+
 describe('Vapor tree via devtools hooks', () => {
+  it('shows the name of the compiled VaporTransition', async () => {
+    const tree = await mount(
+      defineVaporComponent({
+        name: 'Root',
+        render: compileVaporRender('<Transition :css="false"><b /></Transition>'),
+      }),
+    )
+    expect(tree.nodes().map((node) => node.name)).toEqual(['Root', 'VaporTransition'])
+  })
+
+  it('keeps live row keys in sync with snapshots for a tagless VaporTransitionGroup', async () => {
+    const items = ref<string[]>([])
+    const Row = defineVaporComponent({ name: 'Row', setup: () => template('<b></b>')() })
+    const tree = await mount(
+      defineVaporComponent({
+        name: 'Root',
+        components: { Row },
+        setup: () => ({ items }),
+        render: compileVaporRender(
+          '<TransitionGroup :css="false"><Row v-for="item in items" :key="item" /></TransitionGroup>',
+        ),
+      }),
+    )
+    expect(tree.nodes().map((node) => node.name)).toEqual(['Root', 'VaporTransitionGroup'])
+    const rows = (nodes: ComponentTreeNodeSnapshot[]) =>
+      nodes.filter((node) => node.name === 'Row').map(({ id, renderKey }) => ({ id, renderKey }))
+
+    for (const keys of [['a'], ['a', 'b', 'c'], ['c', 'a'], ['d']]) {
+      items.value = keys
+      await settle()
+      const live = rows(tree.nodes())
+      const snapshot = rows(runtime!.components.snapshot().nodes)
+      expect(snapshot.map((row) => row.renderKey)).toEqual(keys.map((key) => `'${key}'`))
+      expect(live).toEqual(snapshot)
+    }
+  })
+
+  it('skips child updates when a Vapor fragment has just one unkeyed component', async () => {
+    const show = ref(false)
+    const Row = defineVaporComponent({ name: 'Row', setup: () => template('<b></b>')() })
+    const tree = await mount(
+      defineVaporComponent({
+        components: { Row },
+        setup: () => ({ show }),
+        render: compileVaporRender('<i v-if="show" /><Row />'),
+      }),
+    )
+    const row = tree.nodes().find((node) => node.name === 'Row')!
+    const patches: ComponentTreePatch[] = []
+    runtime!.subscribe('components:treePatched', (event) => patches.push(...event.patches))
+
+    show.value = true
+    await settle()
+    expect(document.querySelector('i')).not.toBeNull()
+    expect(patches).not.toContainEqual(expect.objectContaining({ op: 'update', id: row.id }))
+  })
+
   it('keeps element-inserted descendants of a deactivated kept-alive component', async () => {
     const show = ref(true)
     const Leaf = defineVaporComponent({ name: 'Leaf', setup: () => template('<b></b>')() })

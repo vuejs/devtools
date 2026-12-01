@@ -8,6 +8,7 @@ import type { AppId, ComponentId, InstanceRef, RuntimeEvent } from './types'
 import type { RuntimeBudget } from './budget'
 import type { AppRecord, ComponentRecord, ComponentSnapshot, RuntimeRegistry } from './registry'
 import { ComponentDomOrderCache, type WalkedComponentChild } from './registry'
+import { isVaporInstance } from './vapor'
 
 interface ComponentExpansion {
   parent: ComponentRecord
@@ -439,7 +440,12 @@ export class ComponentTreeStore {
     if (!this.getExpandedNodes(parent.appId).has(parent.id)) return []
     const nodes = this.getNodes(parent.appId)
     const ids = [...(this.getChildren(parent.appId).get(parent.id) ?? [])]
-    if (ids.length < 2) return []
+    const refreshed =
+      parent.isFragment &&
+      isVaporInstance(parent.instance) &&
+      ids.some((id) => nodes.get(id)?.renderKey === undefined) &&
+      this.registry.refreshVaporChildRenderKeys(parent)
+    if (!refreshed && ids.length < 2) return []
 
     const sort = () => [...ids].sort((a, b) => compareComponentOrder(nodes.get(a), nodes.get(b)))
     const before = sort()

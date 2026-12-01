@@ -304,8 +304,22 @@ Vapor nodes have no back-reference.
 3. Should interop wrapper uids / `VaporAsyncComponentWrapper` be hidden by default?
 4. Vue 3.6 is still RC: re-verify field names (`__vf` bits, `block`, `pendingBlock`,
    `$key`) at 3.6.0 final.
-5. Not investigated yet: `VaporTransition`, `VaporTransitionGroup`, Vapor custom elements
-   (`VaporElement`), SSR hydration.
+5. Checked on Vue `3.6.0-rc.15`:
+   - `VaporTransition`: the component tree displays it by name. Not planned: picking or
+     highlighting leaving content during a leave transition. Vue unmounts the instance before
+     the leave animation ends, so the leaving DOM resolves to the nearest mounted ancestor.
+     Test: `tests/integration/runtime/vapor-tree-hooks.test.ts`.
+   - `VaporTransitionGroup`: live row keys stay in sync with snapshots when rows are added,
+     removed, or reordered in a tagless group, including single-row lists. Not planned: row
+     keys for a group with `tag`, since Vue keeps the original `v-for` keys out of reach.
+     Test: `tests/integration/runtime/vapor-tree-hooks.test.ts`.
+   - Custom elements (`defineVaporCustomElement`): each element is its own app. The component
+     picker selects the root when the host is clicked and the owning child component for clicks
+     inside its open shadow root.
+     Test: `tests/integration/runtime/vapor-picker.test.ts`.
+   - SSR hydration (`createVaporSSRApp`): verified manually on hydrated markup; tree, state,
+     highlight, and picker work with no Vapor-specific code. No automated test. Streaming,
+     mismatches, and Suspense are untested.
 
 ## 6. Suggested order
 

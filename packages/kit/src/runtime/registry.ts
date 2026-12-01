@@ -528,6 +528,21 @@ export class RuntimeRegistry {
     record.domOrder = readComponentDomOrder(record.instance, cache)
   }
 
+  refreshVaporChildRenderKeys(parent: ComponentRecord): boolean {
+    let refreshed = false
+    // Vue mounts the row before it creates the ForBlock that holds its key.
+    for (const { instance, renderKey } of getInternalInstanceChildren(parent.instance)) {
+      if (renderKey == null) continue
+      const id = this.getComponentId(instance)
+      const child = id && this.getComponent(id, parent.appId)
+      if (child && child.parentId === parent.id && child.renderKey === undefined) {
+        child.renderKey = readComponentRenderKey(instance, renderKey)
+        refreshed = true
+      }
+    }
+    return refreshed
+  }
+
   toAppSnapshot(record: AppRecord): AppSnapshot {
     return {
       id: record.id,
@@ -577,12 +592,12 @@ function readAppName(app: object): string | undefined {
 }
 
 export function readComponentName(instance: object): string {
-  const type = readObjectProperty(instance, 'type')
-  if (type) {
+  const type = readComponentType(instance)
+  if (type && (typeof type === 'object' || typeof type === 'function')) {
     const name =
-      readStringProperty(type, 'displayName') ??
-      readStringProperty(type, 'name') ??
-      readStringProperty(type, '__name') ??
+      readStringProperty(type, 'displayName') ||
+      readStringProperty(type, 'name') ||
+      readStringProperty(type, '__name') ||
       readStringProperty(type, '__VUE_DEVTOOLS_COMPONENT_GUSSED_NAME__')
     if (name) return name
   }

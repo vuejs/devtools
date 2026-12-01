@@ -12,6 +12,7 @@ import {
   createVaporApp,
   defineComponent,
   defineVaporComponent,
+  defineVaporCustomElement,
   h,
   nextTick,
   ref,
@@ -48,11 +49,16 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function mount(create: () => MountableApp) {
+function installRuntime() {
   runtime = createDevtoolsRuntime()
   installed = installDevtoolsHook({ runtime, target: {} })
   vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', installed.hook)
   setDevtoolsHook(installed.hook as never, globalThis)
+  return runtime
+}
+
+async function mount(create: () => MountableApp) {
+  const runtime = installRuntime()
   app = create()
   const el = document.createElement('div')
   document.body.append(el)
@@ -63,7 +69,7 @@ async function mount(create: () => MountableApp) {
 
 async function pick(target: Element) {
   const inspection = inspectComponentInPage(runtime!)
-  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true }))
   // Resolve a miss instead of leaving the inspector waiting for another click.
   cancelComponentInspection()
   const result = await inspection
@@ -73,6 +79,86 @@ async function pick(target: Element) {
 const query = (selector: string) => document.querySelector(selector)!
 
 describe('Vapor element picker', () => {
+  it('selects each custom element root from its host and the child inside its shadow root', async () => {
+    const runtime = installRuntime()
+    const hosts = ['First', 'Second'].map((name) => {
+      const Child = defineVaporComponent({
+        name: `${name}Child`,
+        setup: () => template('<div><b>child</b></div>')(),
+      })
+      const tag = `vapor-picker-${name.toLowerCase()}`
+      customElements.define(
+        tag,
+        defineVaporCustomElement(() => createComponent(Child), { name }),
+      )
+      const host = document.createElement(tag)
+      host.style.padding = '12px'
+      document.body.append(host)
+      return { name, host }
+    })
+    await nextTick()
+    await runtime.scheduler.flush()
+
+    for (const { name, host } of hosts) {
+      expect(await pick(host.shadowRoot!.querySelector('b')!)).toBe(`${name}Child`)
+      expect(await pick(host)).toBe(name)
+    }
+  })
+
+  it('selects a nested custom element host rendered by its outer component', async () => {
+    const runtime = installRuntime()
+    const visible = ref(false)
+    customElements.define(
+      'vapor-picker-inner',
+      defineVaporCustomElement(() => template('<b>inner</b>')(), { name: 'Inner' }),
+    )
+    customElements.define(
+      'vapor-picker-outer',
+      defineVaporCustomElement(
+        () =>
+          createIf(
+            () => visible.value,
+            () => template('<vapor-picker-inner></vapor-picker-inner>')(),
+          ),
+        { name: 'Outer' },
+      ),
+    )
+    const outer = document.createElement('vapor-picker-outer')
+    outer.style.padding = '12px'
+    document.body.append(outer)
+    await nextTick()
+    // Register the inner app last so the index walks its root before the outer block.
+    visible.value = true
+    await nextTick()
+    await runtime.scheduler.flush()
+
+    const inner = outer.shadowRoot!.querySelector<HTMLElement>('vapor-picker-inner')!
+    inner.style.padding = '12px'
+    expect(await pick(outer)).toBe('Outer')
+    expect(await pick(inner.shadowRoot!.querySelector('b')!)).toBe('Inner')
+    expect(await pick(inner)).toBe('Inner')
+  })
+
+  it('selects a Vapor custom element host rendered by a VDOM component', async () => {
+    const Child = defineVaporComponent({ name: 'Child', setup: () => template('<b>child</b>')() })
+    const tag = 'vapor-picker-in-vdom'
+    customElements.define(
+      tag,
+      defineVaporCustomElement(() => createComponent(Child), { name: 'CustomElement' }),
+    )
+    await mount(() =>
+      createApp({
+        name: 'VdomParent',
+        render: () => h('main', [h(tag, { style: { padding: '12px' } }), h('button', 'sibling')]),
+      }),
+    )
+
+    const host = query(tag)
+    expect(await pick(query('button'))).toBe('VdomParent')
+    expect(await pick(host.shadowRoot!.querySelector('b')!)).toBe('Child')
+    expect(await pick(host)).toBe('CustomElement')
+  })
+
   it('selects the innermost Vapor component, including nested elements', async () => {
     const Child = defineVaporComponent({
       name: 'Child',
