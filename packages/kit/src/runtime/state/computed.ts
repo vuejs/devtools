@@ -25,7 +25,10 @@ export function createComputedReader(
     Object.defineProperty(reader, key, {
       enumerable: true,
       get() {
-        return readOptionsComputedValue(ctx, proxy, key, sample)
+        return (
+          captureOptionsComputedRef(ctx, proxy, key, sample) ??
+          createNotAccessedComputedCustomValue()
+        )
       },
     })
   }
@@ -33,50 +36,35 @@ export function createComputedReader(
   return reader
 }
 
-function readOptionsComputedValue(
+function captureOptionsComputedRef(
   ctx: object | undefined,
   proxy: object | undefined,
   key: string,
   sample: object | undefined,
-): unknown {
-  return readComputedPropertyWithoutEvaluating(sample, () => {
-    if (ctx && hasOwn(ctx, key)) return readObjectValue(ctx, key)
-    return proxy ? readObjectValue(proxy, key) : undefined
-  })
-}
-
-function readComputedPropertyWithoutEvaluating(
-  sample: object | undefined,
-  read: () => unknown,
-): unknown {
-  if (!sample) return createNotAccessedComputedCustomValue()
+): object | undefined {
+  const target = ctx && hasOwn(ctx, key) ? ctx : proxy
+  if (!sample || !target) return
 
   const proto = Object.getPrototypeOf(sample)
-  if (proto == null || proto === Object.prototype) return read()
-
+  if (!proto) return
   const descriptor = Object.getOwnPropertyDescriptor(proto, 'value')
-  if (!descriptor || typeof descriptor.get !== 'function' || descriptor.configurable === false) {
-    return read()
-  }
+  if (!descriptor?.configurable || typeof descriptor.get !== 'function') return
 
+  // Vue's Options getter returns c.value. Return the ref itself for this lookup.
   let captured: object | undefined
-  const captureComputedTarget = (target: object): object => {
-    captured = target
-    return target
+  function capture(ref: object) {
+    captured = ref
+    return ref
   }
   Object.defineProperty(proto, 'value', {
-    configurable: true,
-    enumerable: descriptor.enumerable ?? false,
+    ...descriptor,
     get() {
-      return captureComputedTarget(this)
+      return capture(this)
     },
   })
   try {
-    read()
-    return captured ?? createNotAccessedComputedCustomValue()
-  } catch (error) {
-    if (captured) return captured
-    throw error
+    const value = readObjectValue(target, key)
+    if (value === captured && isComputedRef(captured)) return captured
   } finally {
     Object.defineProperty(proto, 'value', descriptor)
   }
@@ -147,102 +135,16 @@ export function resolveComputedRef(
     return
   }
 
-  if (sectionId === 'computed') return resolveOptionsApiComputedRef(record, key)
-}
-
-function resolveOptionsApiComputedRef(
-  record: Record<string, unknown>,
-  key: string,
-): object | undefined {
-  const computedOptions = readObject(resolveMergedOptions(record as InstanceRef), 'computed')
-  if (!computedOptions || !hasOwn(computedOptions, key)) return
-
-  const definition = readObjectValue(computedOptions, key)
-  const getter =
-    typeof definition === 'function'
-      ? definition
-      : definition != null && typeof definition === 'object'
-        ? readUnknownProperty(definition, 'get')
-        : undefined
-
-  const setupComputed = new Set<object>()
-  const rawSetupState = readObject(record, 'devtoolsRawSetupState')
-  if (rawSetupState) {
-    for (const setupKey of Object.keys(rawSetupState)) {
-      const value = readObjectValue(rawSetupState, setupKey)
-      if (isComputedRef(value)) setupComputed.add(value)
-    }
+  if (sectionId !== 'computed') return
+  const options = readObject(resolveMergedOptions(instance), 'computed')
+  if (options && hasOwn(options, key)) {
+    return captureOptionsComputedRef(
+      readObject(record, 'ctx'),
+      readObject(record, 'proxy'),
+      key,
+      findComputedRefSample(record),
+    )
   }
-
-  const candidates = collectLiveComputedRefs(record).filter((value) => !setupComputed.has(value))
-  const named = candidates.filter((value) => {
-    const fn = readComputedGetter(value)
-    return typeof fn === 'function' && (fn.name === key || fn.name === `bound ${key}`)
-  })
-  if (named.length === 1) return named[0]
-
-  const sourced =
-    typeof getter === 'function'
-      ? candidates.filter((value) => {
-          const fn = readComputedGetter(value)
-          return typeof fn === 'function' && fn.toString() === getter.toString()
-        })
-      : []
-  if (sourced.length === 1) return sourced[0]
-
-  const optionKeys = Reflect.ownKeys(computedOptions).filter(
-    (item): item is string => typeof item === 'string',
-  )
-  const index = optionKeys.indexOf(key)
-  return index >= 0 ? candidates[index] : undefined
-}
-
-function collectLiveComputedRefs(record: Record<string, unknown>): object[] {
-  const found = new Set<object>()
-  const seenSubscribers = new Set<object>()
-  const scopeEffects = readUnknownProperty(readObject(record, 'scope') ?? {}, 'effects')
-  const queue: unknown[] = [
-    ...(Array.isArray(scopeEffects) ? scopeEffects : []),
-    readUnknownProperty(record, 'effect'),
-    readUnknownProperty(record, 'update'),
-  ]
-
-  for (const subscriber of queue) walkComputedSubscriber(subscriber, found, seenSubscribers)
-  return [...found]
-}
-
-function walkComputedSubscriber(
-  subscriber: unknown,
-  found: Set<object>,
-  seenSubscribers: Set<object>,
-): void {
-  if (subscriber == null || typeof subscriber !== 'object' || seenSubscribers.has(subscriber))
-    return
-  seenSubscribers.add(subscriber)
-  if (isComputedRef(subscriber)) found.add(subscriber)
-
-  const seenLinks = new Set<object>()
-  for (
-    let link = readUnknownProperty(subscriber, 'deps');
-    link && typeof link === 'object' && !seenLinks.has(link);
-    link = readUnknownProperty(link, 'nextDep')
-  ) {
-    seenLinks.add(link)
-    const dep = readObject(link, 'dep')
-    const computed = dep && (isComputedRef(dep) ? dep : readUnknownProperty(dep, 'computed'))
-    if (isComputedRef(computed)) found.add(computed)
-  }
-}
-
-function readComputedGetter(value: object): { name: string; toString(): string } | undefined {
-  const fn = readUnknownProperty(value, 'fn')
-  if (typeof fn === 'function') return fn
-
-  const effect = readObject(value, 'effect')
-  const effectFn = effect
-    ? (readUnknownProperty(effect, 'fn') ?? readUnknownProperty(effect, 'raw'))
-    : undefined
-  return typeof effectFn === 'function' ? effectFn : undefined
 }
 
 // Vue 3.5 EffectFlags.DIRTY / EVALUATED. Used so refreshComputed re-runs when
