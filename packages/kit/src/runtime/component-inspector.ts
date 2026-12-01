@@ -272,8 +272,8 @@ class VaporNodeOwnerIndex {
     const owners = new WeakMap<Node, InstanceRef>()
     const visited = new Set<object>()
     const stack: object[] = []
-    for (const app of this.runtime.registry.listApps())
-      if (app.rootInstance) stack.push(app.rootInstance)
+    const apps = this.runtime.registry.listApps()
+    for (const app of apps) if (app.rootInstance) stack.push(app.rootInstance)
 
     while (stack.length) {
       const instance = stack.pop()!
@@ -295,6 +295,12 @@ class VaporNodeOwnerIndex {
         stack.push(child.instance)
     }
 
+    // A nested custom element's host can also be a node in its parent's block.
+    for (const { rootInstance, vapor } of apps) {
+      if (!vapor || !rootInstance) continue
+      const host = readUnknownProperty(rootInstance, 'ce')
+      if (isNode(host)) owners.set(host, rootInstance)
+    }
     this.owners = owners
     this.builtAt = Date.now()
   }
@@ -331,10 +337,14 @@ function findComponentRecordFromTarget(
   let node = isNode(target) ? target : undefined
 
   while (node) {
-    const record = findComponentRecordFromInstance(
-      runtime,
-      readObjectProperty(node, '__vueParentComponent') ?? vaporNodes.get(node),
-    )
+    let owner = readObjectProperty(node, '__vueParentComponent')
+    // Only a custom element host can override a VDOM owner. Keep ordinary VDOM picks off the index.
+    if (!owner || (node instanceof Element && node.localName.includes('-'))) {
+      const vaporOwner = vaporNodes.get(node)
+      if (!owner || (vaporOwner && readUnknownProperty(vaporOwner, 'ce') === node))
+        owner = vaporOwner
+    }
+    const record = findComponentRecordFromInstance(runtime, owner)
     if (record) return record
 
     node = node.parentNode ?? undefined

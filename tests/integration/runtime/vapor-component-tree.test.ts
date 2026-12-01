@@ -129,7 +129,12 @@ describe('Vapor component tree', () => {
       name: 'VaporMiddle',
       setup: () => createComponent(VdomChild as never),
     })
-    const Root = defineComponent({ name: 'Root', render: () => h('div', [h(VaporMiddle)]) })
+    const FunctionalSibling = () => h('i')
+    FunctionalSibling.displayName = 'NamedSibling'
+    const Root = defineComponent({
+      name: 'Root',
+      render: () => h('div', [h(VaporMiddle), h(FunctionalSibling)]),
+    })
 
     const app = createApp(Root)
     app.use(vaporInteropPlugin)
@@ -145,6 +150,7 @@ describe('Vapor component tree', () => {
           tags: ['vapor'],
           children: [{ name: 'VdomChild', children: [{ name: 'Leaf', tags: ['vapor'] }] }],
         },
+        { name: 'NamedSibling', tags: ['functional'] },
       ],
     })
   })
