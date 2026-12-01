@@ -49,9 +49,11 @@ describe.each([Vue35, Vue36])('Options computed on Vue $version', (vue) => {
       value = 18
       expect(await readEncodedNumber(componentId, 'computed', 'doubled')).toBe(6)
       expect(getter).toHaveBeenCalledTimes(1)
-      expect(await recomputeOption(componentId, 'doubled')).toEqual({ status: 1 })
+      expect(await recompute(componentId, 'computed', 'doubled')).toEqual({ status: 1 })
       expect(await readEncodedNumber(componentId, 'computed', 'doubled')).toBe(18)
       expect(getter).toHaveBeenCalledTimes(2)
+      await vue.nextTick()
+      expect(container!.textContent).toBe(consumer === 'render' ? '18' : 'idle')
     },
   )
 
@@ -69,7 +71,7 @@ describe.each([Vue35, Vue36])('Options computed on Vue $version', (vue) => {
     )
     await queryState(componentId)
     expect(first).not.toHaveBeenCalled()
-    expect(await recomputeOption(componentId, 'first')).toEqual({ status: 1 })
+    expect(await recompute(componentId, 'computed', 'first')).toEqual({ status: 1 })
     expect(first).toHaveBeenCalledTimes(1)
     expect(second).toHaveBeenCalledTimes(1)
     expect(await readEncodedNumber(componentId, 'computed', 'first')).toBe(1)
@@ -95,7 +97,7 @@ describe.each([Vue35, Vue36])('Options computed on Vue $version', (vue) => {
       kind: 'custom',
       display: NOT_ACCESSED_COMPUTED_DISPLAY,
     })
-    expect(await recomputeOption(componentId, 'answer')).toMatchObject({ status: 0 })
+    expect(await recompute(componentId, 'computed', 'answer')).toMatchObject({ status: 0 })
     expect(getter).toHaveBeenCalledTimes(1)
   })
 })
@@ -116,15 +118,15 @@ it('reads and recomputes an option accessed directly in the active Vue 3.6 scope
   value = 8
   expect(await readEncodedNumber(componentId, 'computed', 'answer')).toBe(7)
   expect(getter).toHaveBeenCalledTimes(1)
-  expect(await recomputeOption(componentId, 'answer')).toEqual({ status: 1 })
+  expect(await recompute(componentId, 'computed', 'answer')).toEqual({ status: 1 })
   expect(await readEncodedNumber(componentId, 'computed', 'answer')).toBe(8)
   expect(getter).toHaveBeenCalledTimes(2)
 })
 
-function recomputeOption(componentId: string, key: string) {
+function recompute(componentId: string, sectionId: 'computed' | 'setup', key: string) {
   return runtime!.command({
     type: 'values:recompute',
-    payload: { componentId, path: [key], sectionId: 'computed' },
+    payload: { componentId, path: [key], sectionId },
   })
 }
 
@@ -173,42 +175,141 @@ describe('computed recompute', () => {
     expect(await readEncodedNumber(componentId, 'setup', 'doubled')).toBe(2)
     box.n = 5
     expect(await readEncodedNumber(componentId, 'setup', 'doubled')).toBe(2)
-    expect(
-      await runtime!.command({
-        type: 'values:recompute',
-        payload: { componentId, path: ['doubled'], sectionId: 'setup' },
-      }),
-    ).toEqual({ status: 1 })
+    expect(await recompute(componentId, 'setup', 'doubled')).toEqual({ status: 1 })
     expect(await readEncodedNumber(componentId, 'setup', 'doubled')).toBe(10)
   })
 
-  it('triggerRef re-runs a setup computed whose deps did not change', async () => {
+  it.each([Vue35, Vue36])('updates the rendered setup computed on Vue $version', async (vue) => {
     // https://github.com/vuejs/devtools/issues/1041
     const box = { n: 1 }
+    const computed: (getter: () => number) => Readonly<{ value: number }> = vue.computed
     const { componentId } = await mountInspectableApp(
-      Vue35.createApp({
-        name: 'SetupComputedHost',
+      vue.createApp({
         setup() {
-          const doubled = Vue35.computed(() => box.n * 2)
-          return { doubled, count: Vue35.ref(0) }
+          return { doubled: computed(() => box.n * 2) }
         },
-        render() {
-          return Vue35.h('div', String(this.doubled))
+        render(this: { doubled: number }) {
+          return String(this.doubled)
         },
       }),
+      vue,
     )
-
-    expect(await readEncodedNumber(componentId, 'setup', 'doubled')).toBe(2)
-
+    expect(container!.textContent).toBe('2')
     box.n = 5
     expect(await readEncodedNumber(componentId, 'setup', 'doubled')).toBe(2)
-
-    const result = await runtime!.command({
-      type: 'values:recompute',
-      payload: { componentId, path: ['doubled'], sectionId: 'setup' },
-    })
-    expect(result).toEqual({ status: 1 })
+    expect(await recompute(componentId, 'setup', 'doubled')).toEqual({ status: 1 })
+    await vue.nextTick()
     expect(await readEncodedNumber(componentId, 'setup', 'doubled')).toBe(10)
+    expect(container!.textContent).toBe('10')
+  })
+
+  it('updates a Vapor render effect subscribed to the setup computed', async () => {
+    let value = 1
+    const { componentId } = await mountInspectableApp(
+      Vue36.createVaporApp(
+        Vue36.defineVaporComponent({
+          setup() {
+            return { doubled: Vue36.computed(() => value * 2) }
+          },
+          render(ctx: { doubled: number }) {
+            const node = Vue36.template('<b></b>')() as HTMLElement
+            Vue36.renderEffect(() => Vue36.setElementText(node, String(ctx.doubled)))
+            return node
+          },
+        } as never),
+      ),
+      Vue36,
+    )
+    expect(container!.textContent).toBe('2')
+    value = 5
+    expect(await recompute(componentId, 'setup', 'doubled')).toEqual({ status: 1 })
+    await Vue36.nextTick()
+    expect(await readEncodedNumber(componentId, 'setup', 'doubled')).toBe(10)
+    expect(container!.textContent).toBe('10')
+  })
+
+  it('invalidates computed chains before notifying synchronous Vue 3.6 subscribers', async () => {
+    let value = 1
+    const observed = vi.fn()
+    const { componentId } = await mountInspectableApp(
+      Vue36.createApp({
+        setup() {
+          const count = Vue36.computed(() => value)
+          const doubled = Vue36.computed(() => count.value * 2)
+          Vue36.watchSyncEffect(() => observed(count.value, doubled.value))
+          return { count, doubled }
+        },
+        render(this: { doubled: number }) {
+          return String(this.doubled)
+        },
+      }),
+      Vue36,
+    )
+    value = 5
+    expect(await recompute(componentId, 'setup', 'count')).toEqual({ status: 1 })
+    await Vue36.nextTick()
+    expect(observed.mock.calls).toEqual([
+      [1, 2],
+      [5, 10],
+    ])
+    expect(container!.textContent).toBe('10')
+  })
+
+  it('schedules a Vue 3.6 subscriber only once when a sync watcher changes its other dependency', async () => {
+    let value = 1
+    const scheduler = vi.fn()
+    const { componentId } = await mountInspectableApp(
+      Vue36.createApp({
+        setup() {
+          const count = Vue36.computed(() => value)
+          const mirrored = Vue36.ref(value)
+          Vue36.watch(count, (next) => (mirrored.value = next), { flush: 'sync' })
+          Vue36.effect(() => count.value + mirrored.value, { scheduler })
+          return { count, mirrored }
+        },
+        render(this: { mirrored: number }) {
+          return String(this.mirrored)
+        },
+      }),
+      Vue36,
+    )
+    expect(container!.textContent).toBe('1')
+    for (const next of [5, 7]) {
+      value = next
+      expect(await recompute(componentId, 'setup', 'count')).toEqual({ status: 1 })
+      await Vue36.nextTick()
+      expect(await readEncodedNumber(componentId, 'setup', 'count')).toBe(next)
+      expect(container!.textContent).toBe(String(next))
+      expect(scheduler).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('still updates the page when another Vue 3.6 subscriber throws', async () => {
+    let value = 1
+    const { componentId } = await mountInspectableApp(
+      Vue36.createApp({
+        setup() {
+          const count = Vue36.computed(() => value)
+          Vue36.effect(() => count.value, {
+            scheduler() {
+              throw new Error('subscriber failed')
+            },
+          })
+          return { count }
+        },
+        render(this: { count: number }) {
+          return String(this.count)
+        },
+      }),
+      Vue36,
+    )
+    value = 5
+    expect(await recompute(componentId, 'setup', 'count')).toMatchObject({
+      status: 0,
+      error: 'subscriber failed',
+    })
+    await Vue36.nextTick()
+    expect(container!.textContent).toBe('5')
   })
 
   it('isolates missing, unmounted, and non-computed recompute failures', async () => {
@@ -231,23 +332,13 @@ describe('computed recompute', () => {
         payload: { componentId: 'missing', path: ['count'], sectionId: 'setup' },
       }),
     ).toMatchObject({ status: 0 })
-    expect(
-      await runtime!.command({
-        type: 'values:recompute',
-        payload: { componentId, path: ['count'], sectionId: 'setup' },
-      }),
-    ).toMatchObject({ status: 0 })
+    expect(await recompute(componentId, 'setup', 'count')).toMatchObject({ status: 0 })
 
     app!.unmount()
     app = undefined
     await Vue35.nextTick()
 
-    expect(
-      await runtime!.command({
-        type: 'values:recompute',
-        payload: { componentId, path: ['count'], sectionId: 'setup' },
-      }),
-    ).toMatchObject({ status: 0 })
+    expect(await recompute(componentId, 'setup', 'count')).toMatchObject({ status: 0 })
   })
 })
 

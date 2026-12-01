@@ -195,12 +195,12 @@ Vapor nodes have no back-reference.
       Known limitation: each `component:add` under a Vapor parent with teleports walks those
       teleports, so appending N items into a mounted teleport is O(N²). A lazy walker was
       measured 126% slower on full tree walks and was not adopted.
-- [ ] O(1) teleport owner lookup (deferred). Vue `3.6.0-rc.15` has no child → `TeleportFragment`
-      link: `instance.teleports` only maps owner → fragments, `component:added` carries
-      `app`/`uid`/`parentUid`/`instance`, and effect scopes do not reliably match the fragment
-      (slot content never matches). Before acting, measure appending 1,000 / 10,000 components
-      into a mounted teleport to confirm the cost matters. Upstream idea, prototyped in memory
-      against rc.15 but not proposed:
+- Not planned: O(1) teleport owner lookup. Vue `3.6.0-rc.15` has no child → `TeleportFragment`
+  link: `instance.teleports` only maps owner → fragments, `component:added` carries
+  `app`/`uid`/`parentUid`/`instance`, and effect scopes do not reliably match the fragment
+  (slot content never matches). Before acting, measure appending 1,000 / 10,000 components
+  into a mounted teleport to confirm the cost matters. Upstream idea, prototyped in memory
+  against rc.15 but not proposed:
   - `runtime-vapor` `renderContext.ts`: optional devtools-only teleport field, kept when the
     context is derived. `components/Teleport.ts`: set it on the fragment's own context.
     `component.ts`: record the current fragment (or `null`) on each created instance, then
@@ -220,8 +220,8 @@ Vapor nodes have no back-reference.
 
 - [x] `setup`: works as-is on a dev-mode SFC (`setup` returns bindings, template compiled
       to `render`), so `devtoolsRawSetupState` / `setupState` are set.
-- [ ] Production-devtools builds inline the template into `setup`, so there is no setup
-      state. Show an explanatory empty state instead of an empty panel.
+- Not planned: Production-devtools builds inline the template into `setup`, so there is no setup
+  state. Show an explanatory empty state instead of an empty panel.
 - [x] `props`: read-only for Vapor (`editable: false`), and `edit` / `add` / `delete` on
       `props` return `false`, since the props proxy ignores writes. Nested values are
       read-only too; edit them on the owning parent.
@@ -253,8 +253,9 @@ Vapor nodes have no back-reference.
       ref returned by the requested `ctx[key]` getter. If no sample is available (for example,
       after a method-only read outside the active scope), the command fails without evaluating
       a computed getter.
-- [ ] Notify page subscribers after forcing a computed to recompute on Vue 3.6. The kit only
-      calls `dep.trigger`, so the cached value can change while the page still shows the old value.
+- [x] Manual recompute on Vue 3.6 refreshes the computed value and marks its subscribers before
+      notifying their effects, so both VDOM and Vapor update the rendered DOM.
+      Test: `tests/unit/runtime/computed-recompute.test.ts`.
 
 ### Phase 6 — Timeline & performance
 
@@ -279,19 +280,21 @@ Vapor nodes have no back-reference.
       Test: `tests/integration/runtime/vapor-component-tree.test.ts`.
 - [x] Vapor props have `editable: false`; the client respects it. Empty data/computed/inject
       sections are omitted by the state inspector.
-- [ ] Docs: a Vapor section listing supported features and limitations.
+- Not planned: a Vapor docs section listing supported features and limitations.
 
 ## 4. Testing
 
-- [ ] **Unit fixtures** (`tests/fixtures/runtime.ts`): add `createVaporTreeFixture` building
-      fake `{ vapor: true, uid, type, parent, block }` instances with fragments
-      (`__vf` bits), teleport, KeepAlive `__v_cache`, and interop fragments.
+- [x] **Unit fixtures** (`tests/fixtures/runtime.ts`): `createVaporTreeFixture` models the Vue
+      `3.6.0-rc.15` block shapes for dynamic and slot fragments, keyed `v-for` rows, block and
+      element-nested teleports, KeepAlive cache entries, and VDOM interop.
+      `tests/unit/runtime/vapor-tree.test.ts` checks component traversal, render keys, fragment
+      flags, teleport tags, and visible root DOM nodes without mounting Vue.
 - [x] **Integration** (happy-dom, real `vue@3.6.0-rc.15` via the test alias):
       `createVaporApp` and `createApp + vaporInteropPlugin` with `setDevtoolsHook`;
       assert tree shape, `v-if` toggle / `v-for` add/remove reflected after a refresh,
       DOM elements collected, picker resolves Vapor nodes, setup state readable, props read-only.
       Covered by `tests/integration/runtime/vapor-{component-tree,tree-hooks,dom,picker,state}.test.ts`.
-- [ ] **Manual**: `pnpm play:vapor` against every scenario in the playground.
+- Not planned: **Manual** `pnpm play:vapor` pass over every scenario in the playground.
 
 ## 5. Open questions
 
