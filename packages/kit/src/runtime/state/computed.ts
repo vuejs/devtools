@@ -147,14 +147,51 @@ export function resolveComputedRef(
   }
 }
 
-// Vue 3.5 EffectFlags.DIRTY / EVALUATED. Used so refreshComputed re-runs when
-// tracked deps did not change (reactivity-loss debugging).
+// Vue 3.5 EffectFlags.DIRTY and Vue 3.6 ReactiveFlags.Dirty both have the value 16.
+// Only the Vue 3.5 recompute path uses EffectFlags.EVALUATED.
 const COMPUTED_DIRTY_FLAG = 16
 
 const COMPUTED_EVALUATED_FLAG = 128
 
+// Vue 3.6 ReactiveFlags.Pending prevents nested writes from queuing subscribers again.
+const SUBSCRIBER_PENDING_FLAG = 32
+
 export function triggerComputedRef(computedRef: object): void {
   const record = computedRef as Record<string, unknown>
+  if (record.dep === record && 'subs' in record) {
+    // Vue 3.6 computed refs are their own dep. Recompute on the page's instance.
+    record._dirty = true
+    void record.value
+
+    // Mark the whole graph before notifying effects: a synchronous watcher may
+    // read the same value both directly and through another computed.
+    const affected = new Set([record])
+    for (const dep of affected) {
+      if (typeof dep.notify === 'function') continue
+      for (let link = asDependencyLink(dep.subs); link; link = link.nextSub) {
+        const sub = link.sub
+        if (!sub || typeof sub.flags !== 'number') continue
+        if (typeof sub.notify !== 'function' && !isComputedRef(sub)) continue
+        // Vue 3.6 checks Pending | Recursed | RecursedCheck before propagating.
+        const wasPending = (sub.flags & 44) === SUBSCRIBER_PENDING_FLAG
+        sub.flags |= SUBSCRIBER_PENDING_FLAG
+        if (dep === record) sub.flags |= COMPUTED_DIRTY_FLAG
+        if (!wasPending) affected.add(sub)
+      }
+    }
+    const errors: unknown[] = []
+    for (const sub of affected) {
+      if (typeof sub.notify !== 'function' || sub.active === false) continue
+      try {
+        sub.notify()
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length) throw errors[0]
+    return
+  }
+
   if (typeof record.flags === 'number') {
     record.flags = (record.flags | COMPUTED_DIRTY_FLAG) & ~COMPUTED_EVALUATED_FLAG
     if (typeof record.globalVersion === 'number') record.globalVersion -= 1

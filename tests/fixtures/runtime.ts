@@ -86,6 +86,61 @@ export function createKeepAliveFixture(): {
   return { active, app, cached }
 }
 
+export function createVaporTreeFixture() {
+  let uid = 0
+  function component(
+    type: { name: string; __isKeepAlive?: boolean },
+    parent: object | null,
+    block: object,
+  ) {
+    return { vapor: true, uid: uid++, type, parent, block }
+  }
+
+  // Fragment flags below mirror Vue 3.6 rc.15 independently of the kit's guards.
+  const blocks: object[] = []
+  const root = {
+    ...component({ name: 'Root' }, null, { __vf: 1, nodes: blocks }),
+    teleports: new Set<object>(),
+  }
+  const rows: object[] = []
+  const list = { __vf: 8, nodes: [rows] }
+  const slot = { __vf: 2 | 4 | 128, nodes: list }
+  const listView = component({ name: 'ListView' }, root, { __vf: 2, nodes: slot })
+  const row = component({ name: 'Row' }, listView, document.createElement('li'))
+  rows.push({ __vf: 16, key: 0, nodes: row })
+
+  const activeBranch: object[] = []
+  const keepAlive = {
+    ...component({ name: 'VaporKeepAlive', __isKeepAlive: true }, root, activeBranch),
+    __v_cache: new Map<object, object>(),
+  }
+  const active = component({ name: 'ActiveView' }, keepAlive, document.createElement('article'))
+  const cached = component({ name: 'CachedView' }, keepAlive, document.createElement('aside'))
+  activeBranch.push(active)
+  keepAlive.__v_cache.set(active.type, active)
+  keepAlive.__v_cache.set(cached.type, cached)
+
+  const vdom = {
+    uid: uid++,
+    type: { name: 'VdomView' },
+    parent: root,
+    subTree: { type: 'em', el: document.createElement('em') },
+  }
+  const interop = { __vf: 64, nodes: vdom.subTree.el, vnode: { component: vdom } }
+  const teleport = { __vf: 32, nodes: interop }
+  // An element hides its nested teleport from the block walk. Vue also reports
+  // this child through component:added and tracks the teleport on its owner.
+  const nestedChild = component({ name: 'NestedChild' }, root, document.createElement('b'))
+  const container = document.createElement('section')
+  const placeholder = document.createComment('teleport start')
+  container.append(placeholder)
+  root.teleports.add(teleport)
+  root.teleports.add({ __vf: 32, nodes: nestedChild, placeholder })
+  blocks.push(listView, keepAlive, teleport, container)
+
+  return { app: { vapor: true, _component: root.type, _instance: root }, nestedChild }
+}
+
 export function createDeepCyclicStateFixture(depth = 50): Record<string, unknown> {
   const root: Record<string, unknown> = { label: 'root' }
   let current = root
