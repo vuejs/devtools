@@ -35,6 +35,27 @@ it('retries an undelivered open report until the runtime accepts it', async () =
   expect(reports().map((report) => report.revision)).toEqual([1, 2, 3])
 })
 
+it('retries an undelivered closed report', async () => {
+  timeline.setTimelinePageOpen(true)
+  await vi.advanceTimersByTimeAsync(0)
+  command.mockRejectedValueOnce(new Error('timeout'))
+  timeline.setTimelinePageOpen(false)
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(reports().map((report) => report.open)).toEqual([true, false, false])
+})
+
+it.each([
+  ['while the report is in flight', 0],
+  ['while a retry is scheduled', 500],
+])('does not retry after a disconnect %s', async (_, elapsedMs) => {
+  command.mockImplementationOnce(() => Promise.reject(new Error('closed')))
+  timeline.setTimelinePageOpen(false)
+  if (elapsedMs) await vi.advanceTimersByTimeAsync(elapsedMs)
+  timeline.cancelTimelinePageSync()
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(command).toHaveBeenCalledOnce()
+})
+
 it('does not retry an open report after the page closes', async () => {
   command.mockRejectedValueOnce(new Error('timeout'))
   timeline.setTimelinePageOpen(true)

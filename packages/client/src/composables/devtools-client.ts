@@ -79,6 +79,7 @@ const connection = createDevtoolsConnection({
     initialTimelineLayers.clear()
     invalidateRefresh()
     discardPendingTimelineEvents()
+    cancelTimelinePageSync()
     capabilities.value = { openInEditor: false }
   },
 })
@@ -111,6 +112,7 @@ const {
   syncTimelineSettings,
   setTimelinePageOpen,
   syncTimelinePage,
+  cancelTimelinePageSync,
   formatTime,
   discardPendingTimelineEvents,
   handleTimelineEvent,

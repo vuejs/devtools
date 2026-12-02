@@ -60,6 +60,7 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
   const clientId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   let timelinePageOpen = false
   let timelinePageRevision = 0
+  let timelinePageRetryTimer: ReturnType<typeof setTimeout> | undefined
   let eventSeed = 0
   let timelineQueueGeneration = 0
   let timelineFlushPending = false
@@ -342,7 +343,8 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
   // The runtime only records component performance while the Timeline page is open. Always
   // send the full current state, so resending after a reconnect or frame switch is safe.
   async function syncTimelinePage(client = getRpcClient()) {
-    const revision = ++timelinePageRevision
+    cancelTimelinePageSync()
+    const revision = timelinePageRevision
     if (!client) return
     const delivered = await client
       .command({
@@ -353,11 +355,16 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
         (result) => result.status === 1,
         () => false,
       )
-    // A missed "open" would leave the Performance layer empty. A newer sync replaces this one.
-    if (delivered || !timelinePageOpen || revision !== timelinePageRevision) return
-    setTimeout(() => {
-      if (timelinePageOpen && revision === timelinePageRevision) void syncTimelinePage()
-    }, TIMELINE_PAGE_RETRY_INTERVAL)
+    // A missed "open" leaves the Performance layer empty, a missed "closed" keeps the page
+    // paying for it. A newer sync or a disconnect replaces this one.
+    if (delivered || revision !== timelinePageRevision) return
+    timelinePageRetryTimer = setTimeout(() => void syncTimelinePage(), TIMELINE_PAGE_RETRY_INTERVAL)
+  }
+
+  // Retrying after a disconnect would open a new connection. The next refresh syncs again.
+  function cancelTimelinePageSync() {
+    timelinePageRevision++
+    clearTimeout(timelinePageRetryTimer)
   }
 
   function formatTime(time?: number): string {
@@ -426,6 +433,7 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
     syncTimelineSettings,
     setTimelinePageOpen,
     syncTimelinePage,
+    cancelTimelinePageSync,
     formatTime,
     discardPendingTimelineEvents,
     handleTimelineEvent,
