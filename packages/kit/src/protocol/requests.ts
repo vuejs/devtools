@@ -136,6 +136,7 @@ export interface RuntimeCommandMap {
   'plugins:updateSetting': { pluginId: string; key: string; value: unknown }
   'router:navigate': { path: string }
   'timeline:setRecording': { recording?: boolean; disabledLayerIds?: string[] }
+  'timeline:setPageOpen': { clientId: string; revision: number; open: boolean }
   'timeline:clear': undefined
   'timeline:inspectEvent': { pluginId: string; layerId?: string; event: object }
   'timeline:addLayer': { options: TimelineLayerOptions; pluginId?: string; app?: object }

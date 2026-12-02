@@ -25,6 +25,8 @@ interface PerformanceEndEvent {
 interface RuntimeTimelineState {
   recording: boolean
   disabledLayerIds: Set<string>
+  // Latest Timeline page state reported by each connected client.
+  pages: Map<string, { revision: number; open: boolean }>
   layerOwners: Map<string, string>
   perfGroups: WeakMap<InstanceRef, Map<string, { groupId: number; startTime: number }>>
   perfEndQueue: WeakMap<InstanceRef, Map<string, PerformanceEndEvent>>
@@ -56,6 +58,9 @@ export interface RuntimeTimelineController {
   getLayerOwner(layerId: string): string | undefined
   setDisabledLayerIds(layerIds: string[]): void
   setRecording(recording: boolean): void
+  setPageOpen(clientId: string, revision: number, open: boolean): void
+  resetPages(): void
+  isPerformanceRecorded(): boolean
   shouldRecord(layerId: string): boolean
 }
 
@@ -78,6 +83,7 @@ export function createRuntimeTimeline(
   const state: RuntimeTimelineState = {
     recording: true,
     disabledLayerIds: new Set(),
+    pages: new Map(),
     layerOwners: new Map(),
     perfGroups: new WeakMap(),
     perfEndQueue: new WeakMap(),
@@ -173,14 +179,14 @@ export function createRuntimeTimeline(
 
   disposers.push(
     runtime.subscribe('perf:start', (event) => {
-      if (!shouldRecord(state, 'performance')) return
+      if (!isPerformanceRecorded(state)) return
       addPerformanceStart(runtime, handles, state, event)
     }),
   )
 
   disposers.push(
     runtime.subscribe('perf:end', (event) => {
-      if (!shouldRecord(state, 'performance')) return
+      if (!isPerformanceRecorded(state)) return
       addPerformanceEnd(runtime, handles, state, event)
     }),
   )
@@ -221,6 +227,19 @@ export function createRuntimeTimeline(
         state.perfEndQueue = new WeakMap()
       }
     },
+    setPageOpen(clientId, revision, open) {
+      // Commands can overtake each other while plugins activate, so a late "closed"
+      // must not override a newer "open".
+      const page = state.pages.get(clientId)
+      if (page && revision <= page.revision) return
+      state.pages.set(clientId, { revision, open })
+      if (!isPerformanceRecorded(state)) clearPerformancePairs(state)
+    },
+    resetPages() {
+      state.pages.clear()
+      clearPerformancePairs(state)
+    },
+    isPerformanceRecorded: () => isPerformanceRecorded(state),
     shouldRecord(layerId) {
       return runtime.isCollectionActive() && shouldRecord(state, layerId)
     },
@@ -419,6 +438,19 @@ function encodeTimelineMeta(
     maxEntries: runtime.budget.state.maxEntries,
     maxStringLength: runtime.budget.state.maxStringLength,
   })
+}
+
+// Vue measures every component render, so these events are only worth their cost on the
+// page's main thread while a client has the Timeline page open.
+function isPerformanceRecorded(state: RuntimeTimelineState): boolean {
+  if (!shouldRecord(state, 'performance')) return false
+  for (const page of state.pages.values()) if (page.open) return true
+  return false
+}
+
+function clearPerformancePairs(state: RuntimeTimelineState): void {
+  state.perfGroups = new WeakMap()
+  state.perfEndQueue = new WeakMap()
 }
 
 function shouldRecord(state: RuntimeTimelineState, layerId: string): boolean {

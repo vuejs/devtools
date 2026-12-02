@@ -38,6 +38,7 @@ interface TimelineRpcEvent extends Omit<DevtoolsRpcEvent, 'type'> {
 const TIMELINE_BATCH_SIZE = 250
 const TIMELINE_HISTORY_LIMIT = 5_000
 const TIMELINE_PENDING_LIMIT = 5_000
+const TIMELINE_PAGE_RETRY_INTERVAL = 1_000
 const TIMELINE_SETTINGS_STORAGE = 'vue-devtools-next:timeline-settings'
 
 interface StoredTimelineSettings {
@@ -55,6 +56,10 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
     new Set(initialTimelineSettings.disabledLayerIds),
   )
   const selectedTimelineLayerId = ref(initialTimelineSettings.selectedLayerId)
+  // `crypto.randomUUID` is missing on insecure origins such as a LAN dev server.
+  const clientId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  let timelinePageOpen = false
+  let timelinePageRevision = 0
   let eventSeed = 0
   let timelineQueueGeneration = 0
   let timelineFlushPending = false
@@ -329,6 +334,32 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
       .catch(() => {})
   }
 
+  function setTimelinePageOpen(open: boolean) {
+    timelinePageOpen = open
+    void syncTimelinePage()
+  }
+
+  // The runtime only records component performance while the Timeline page is open. Always
+  // send the full current state, so resending after a reconnect or frame switch is safe.
+  async function syncTimelinePage(client = getRpcClient()) {
+    const revision = ++timelinePageRevision
+    if (!client) return
+    const delivered = await client
+      .command({
+        type: 'timeline:setPageOpen',
+        payload: { clientId, revision, open: timelinePageOpen },
+      })
+      .then(
+        (result) => result.status === 1,
+        () => false,
+      )
+    // A missed "open" would leave the Performance layer empty. A newer sync replaces this one.
+    if (delivered || !timelinePageOpen || revision !== timelinePageRevision) return
+    setTimeout(() => {
+      if (timelinePageOpen && revision === timelinePageRevision) void syncTimelinePage()
+    }, TIMELINE_PAGE_RETRY_INTERVAL)
+  }
+
   function formatTime(time?: number): string {
     if (!time) return '-'
     return new Intl.DateTimeFormat(undefined, {
@@ -393,6 +424,8 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
     isTimelineLayerEnabled,
     selectTimelineLayer,
     syncTimelineSettings,
+    setTimelinePageOpen,
+    syncTimelinePage,
     formatTime,
     discardPendingTimelineEvents,
     handleTimelineEvent,

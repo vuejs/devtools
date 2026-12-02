@@ -4,12 +4,18 @@ import { resolveRuntimeBudget } from '../../../packages/kit/src/runtime/budget'
 import { createRuntimeEventLog } from '../../../packages/kit/src/runtime/events'
 import { createRuntimePerformanceMonitor } from '../../../packages/kit/src/runtime/performance'
 import type { DevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
-import { createRuntimeTimeline } from '../../../packages/kit/src/runtime/timeline'
+import {
+  createRuntimeTimeline,
+  type RuntimeTimelineController,
+} from '../../../packages/kit/src/runtime/timeline'
 import { createRuntimeTimeline as createLegacyTimeline } from './fixtures/legacy-timeline'
 
 afterEach(() => vi.restoreAllMocks())
 
-async function exercise(create: typeof createRuntimeTimeline, advancingClock: boolean) {
+async function exercise(
+  create: typeof createRuntimeTimeline | typeof createLegacyTimeline,
+  advancingClock: boolean,
+) {
   const format = vi.spyOn(Number.prototype, 'toFixed')
   format.mockClear()
   const wire: string[] = []
@@ -45,6 +51,8 @@ async function exercise(create: typeof createRuntimeTimeline, advancingClock: bo
     if (event.type.startsWith('timeline:')) wire.push(JSON.stringify(event))
   })
   const timeline = create(runtime, new ValueHandleRegistry())
+  // The legacy timeline always recorded performance, like a client on the Timeline page.
+  ;(timeline as Partial<RuntimeTimelineController>).setPageOpen?.('client', 1, true)
   const instance = {}
   const send = (type: 'perf:start' | 'perf:end', phase = 'render', timestamp = 1) => {
     events.dispatch({

@@ -54,6 +54,7 @@ it('names component events before component registration', async () => {
 
 it('pairs performance events across component registration', async () => {
   const runtime = createDevtoolsRuntime()
+  await openTimelinePage(runtime)
   try {
     const fixture = createComponentTreeFixture(2)
     runtime.dispatch({
@@ -104,6 +105,7 @@ it.each([false, true])(
   'keeps unregistered instances separate (end first: %s)',
   async (endFirst) => {
     const runtime = createDevtoolsRuntime()
+    await openTimelinePage(runtime)
     try {
       const fixture = createComponentTreeFixture(3)
       runtime.dispatch({
@@ -146,6 +148,7 @@ it.each([{ recording: false }, { disabledLayerIds: ['performance'] }])(
   'clears pending performance pairs when recording is disabled: %j',
   async (payload) => {
     const runtime = createDevtoolsRuntime()
+    await openTimelinePage(runtime)
     try {
       const fixture = createComponentTreeFixture(3)
       runtime.dispatch({
@@ -292,3 +295,10 @@ it('limits built-in events before reading payloads and reports drops before resu
     runtime.dispose()
   }
 })
+
+function openTimelinePage(runtime: ReturnType<typeof createDevtoolsRuntime>) {
+  return runtime.command({
+    type: 'timeline:setPageOpen',
+    payload: { clientId: 'client', revision: 1, open: true },
+  })
+}
