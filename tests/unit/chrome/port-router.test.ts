@@ -182,9 +182,15 @@ describe('Chrome tab port router', () => {
     expect(activated?.reason).toBe('select')
     expect(dataMessages(iframePage)).toEqual([{ id: 'after-select' }])
     expect(dataMessages(mainPage)).toEqual([])
-    // frames:select is panel-to-background coordination only.
-    expect(controlMessages(mainPage)).toEqual([])
-    expect(controlMessages(iframePage)).toEqual([])
+    // frames:select is panel-to-background coordination only. Pages just learn whether the
+    // panel uses them, so the frame it left stops collecting.
+    expect(controlMessages(mainPage).map((message) => message.type)).toEqual([
+      'frames:attachRuntime',
+      'frames:detachRuntime',
+    ])
+    expect(controlMessages(iframePage).map((message) => message.type)).toEqual([
+      'frames:attachRuntime',
+    ])
     expect(dataMessages(panel)).toEqual([])
   })
 
@@ -272,6 +278,44 @@ describe('Chrome tab port router', () => {
 
     expect(activations(panel).at(-1)?.frame.frameId).toBe(9)
     expect(dataMessages(iframePage)).toEqual([{ id: 'after-connect' }])
+  })
+
+  it('detaches an early subframe when the main frame takes over', () => {
+    const router = createTabPortRouter({ injectPageRuntimeBridge: vi.fn() })
+    const panel = panelPort(13)
+    const iframePage = pagePort(13, 4)
+    const mainPage = pagePort(13, 0)
+
+    router.connect(panel)
+    router.connect(iframePage)
+    router.connect(mainPage)
+
+    expect(controlMessages(iframePage).map((message) => message.type)).toEqual([
+      'frames:attachRuntime',
+      'frames:detachRuntime',
+    ])
+    expect(controlMessages(mainPage).map((message) => message.type)).toEqual([
+      'frames:attachRuntime',
+    ])
+  })
+
+  it('rejects a page that connects after the panel closed', () => {
+    const router = createTabPortRouter({ injectPageRuntimeBridge: vi.fn() })
+    const panel = panelPort(14)
+    const latePage = pagePort(14, 0)
+
+    router.connect(panel)
+    panel.disconnect()
+    router.connect(latePage)
+
+    expect(latePage.disconnected).toBe(true)
+    expect(router.hasPageFrame(14, 0)).toBe(false)
+
+    const reopenedPanel = panelPort(14)
+    const nextPage = pagePort(14, 0)
+    router.connect(reopenedPanel)
+    router.connect(nextPage)
+    expect(activations(reopenedPanel).at(-1)?.frame.frameId).toBe(0)
   })
 
   it('disconnects every page when the panel closes so their runtimes stop collecting', () => {

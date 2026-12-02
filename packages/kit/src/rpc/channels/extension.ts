@@ -122,10 +122,17 @@ export interface DevtoolsExtensionFrameSelectMessage {
   frameId: number
 }
 
+/** Tells a page bridge whether the panel uses its frame. */
+export interface DevtoolsExtensionFrameRuntimeMessage {
+  source: typeof DEVTOOLS_EXTENSION_FRAME_CONTROL_SOURCE
+  type: 'frames:attachRuntime' | 'frames:detachRuntime'
+}
+
 export type DevtoolsExtensionFrameControlMessage =
   | DevtoolsExtensionFramesChangedMessage
   | DevtoolsExtensionFrameActivatedMessage
   | DevtoolsExtensionFrameSelectMessage
+  | DevtoolsExtensionFrameRuntimeMessage
 
 export function isDevtoolsExtensionFrameControlMessage(
   value: unknown,

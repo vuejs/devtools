@@ -30,6 +30,7 @@ export {
   type DevtoolsExtensionFrameControlMessage,
   type DevtoolsExtensionFrameController,
   type DevtoolsExtensionFrameDescriptor,
+  type DevtoolsExtensionFrameRuntimeMessage,
   type DevtoolsExtensionFrameSelectMessage,
   type DevtoolsExtensionFramesChangedMessage,
   type DevtoolsExtensionPortDescriptor,

@@ -137,7 +137,7 @@ describe('Chrome MV3 extension smoke test', () => {
     await page.close()
   })
 
-  it('stops collecting in every frame when the panel closes', async () => {
+  it('collects only in the selected frame, and nowhere once the panel closes', async () => {
     if (!context || !fixture || !serviceWorker) throw new Error('Smoke fixture did not start')
 
     const page = await context.newPage()
@@ -178,15 +178,45 @@ describe('Chrome MV3 extension smoke test', () => {
       )
       await panel.evaluate(
         (name) => {
-          const target = window as typeof window & {
-            chrome: { runtime: { connect(options: { name: string }): unknown } }
-            panelPort?: unknown
+          interface PanelPort {
+            onMessage: { addListener(listener: (message: PanelMessage) => void): void }
+            postMessage(message: object): void
           }
-          target.panelPort = target.chrome.runtime.connect({ name })
+          interface PanelMessage {
+            type?: string
+            frames?: Array<{ frameId: number; main: boolean }>
+          }
+          const target = window as typeof window & {
+            chrome: { runtime: { connect(options: { name: string }): PanelPort } }
+            selectSubframe?: () => void
+          }
+          const port = target.chrome.runtime.connect({ name })
+          let subframeId: number | undefined
+          port.onMessage.addListener((message) => {
+            if (message.type === 'frames:changed')
+              subframeId = message.frames?.find((frame) => !frame.main)?.frameId
+          })
+          target.selectSubframe = () =>
+            port.postMessage({
+              source: 'vue-devtools:frame-control',
+              type: 'frames:select',
+              frameId: subframeId,
+            })
         },
         createDevtoolsExtensionPortName('panel', tabId),
       )
-      await expect.poll(collectingFrames, { timeout: 5_000 }).toEqual([true, true])
+      await expect.poll(collectingFrames, { timeout: 5_000 }).toEqual([true, false])
+      await expect
+        .poll(
+          async () => {
+            await panel.evaluate(() =>
+              (window as typeof window & { selectSubframe?: () => void }).selectSubframe?.(),
+            )
+            return collectingFrames()
+          },
+          { timeout: 5_000 },
+        )
+        .toEqual([false, true])
       await panel.close()
       await expect.poll(collectingFrames, { timeout: 5_000 }).toEqual([false, false])
     }
