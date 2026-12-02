@@ -158,6 +158,10 @@ export function createTabPortRouter(options: CreateTabPortRouterOptions): TabPor
       ports.stopPanelControl?.()
       ports.panel = undefined
       ports.requestedFrameId = undefined
+      // Page runtimes collect while their port is open. Reopening the panel injects the
+      // bridge into every frame again.
+      for (const page of ports.pages.values()) page.port.disconnect()
+      ports.pages.clear()
       cleanupTabIfEmpty(tabId)
     })
 

@@ -1,6 +1,7 @@
 import {
   createDevtoolsExtensionPortName,
   DEVTOOLS_IFRAME_RPC_CONNECT,
+  DEVTOOLS_IFRAME_RPC_DISCONNECT,
   DEVTOOLS_IFRAME_RPC_SOURCE,
 } from '@vue/devtools-kit/client'
 import { CHROME_DEVTOOLS_RPC_CHANNEL_ID } from '../shared/rpc'
@@ -44,6 +45,10 @@ function connectPageRuntimeToBackground(): PageRuntimeConnection {
     backgroundPort.onMessage.removeListener(forwardBackgroundMessageToPageRuntime)
     backgroundPort.onDisconnect.removeListener(onBackgroundPortDisconnect)
     window.removeEventListener('pagehide', onPageHide)
+    pageRuntimeChannel.port1.postMessage({
+      source: DEVTOOLS_IFRAME_RPC_SOURCE,
+      type: DEVTOOLS_IFRAME_RPC_DISCONNECT,
+    })
     pageRuntimeChannel.port1.close()
     if (disconnectRuntime) backgroundPort.disconnect()
 

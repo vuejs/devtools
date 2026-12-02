@@ -274,7 +274,7 @@ describe('Chrome tab port router', () => {
     expect(dataMessages(iframePage)).toEqual([{ id: 'after-connect' }])
   })
 
-  it('cleans up frame state when the panel closes and reports port presence', () => {
+  it('disconnects every page when the panel closes so their runtimes stop collecting', () => {
     const router = createTabPortRouter({ injectPageRuntimeBridge: vi.fn() })
     const panel = panelPort(12)
     const mainPage = pagePort(12, 0)
@@ -290,7 +290,8 @@ describe('Chrome tab port router', () => {
     mainPage.receive({ id: 'orphan' })
 
     expect(router.hasPanel(12)).toBe(false)
-    expect(router.hasPageFrame(12, 0)).toBe(true)
+    expect(router.hasPageFrame(12, 0)).toBe(false)
+    expect(mainPage.disconnected).toBe(true)
     expect(dataMessages(panel)).toEqual([])
   })
 })
