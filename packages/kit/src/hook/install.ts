@@ -15,6 +15,9 @@ export interface InstalledDevtoolsHook {
 
 const DEFAULT_TARGET = globalThis as DevtoolsHookTarget
 
+// Hook events whose runtime counterparts are processed while collection is inactive.
+const COLLECTED_WHILE_INACTIVE = new Set(['app:init', 'app:unmount', 'devtools-plugin:setup'])
+
 export function createDevtoolsGlobalHook(): DevtoolsGlobalHook {
   return {
     id: 'vue-devtools-next',
@@ -72,9 +75,17 @@ export function installDevtoolsHook(options: InstallDevtoolsHookOptions): Instal
   ]
 
   for (const eventName of eventNames) {
+    const collectedWhileInactive = COLLECTED_WHILE_INACTIVE.has(eventName)
     disposers.push(
       hook.on(eventName, (...payload: unknown[]) => {
         trackVaporChild(options.runtime, eventName, payload)
+        // The runtime drops these while no client is attached. Skip building the event
+        // so every render of an app with DevTools closed stays close to a bare hook.
+        if (!collectedWhileInactive && !options.runtime.isCollectionActive()) {
+          options.runtime.performance.recordReceived()
+          options.runtime.performance.recordDropped()
+          return
+        }
         const event = normalizeHookEvent(options.runtime.registry, eventName, payload)
         if (event) options.runtime.dispatch(event)
       }),

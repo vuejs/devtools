@@ -682,3 +682,24 @@ describe('runtime RPC event buffer', () => {
     expect(performance.snapshot()).toMatchObject({ bufferedBytes: 0, bufferedEvents: 0 })
   })
 })
+
+describe('runtime message byte measurement', () => {
+  it('matches TextEncoder for every UTF-8 width and lone surrogates', () => {
+    const samples = [
+      '',
+      'plain ascii',
+      'café δέλτα',
+      '中文字符',
+      'tree 🌲 emoji 👩‍💻',
+      'lone \ud800 high',
+      'lone \udc00 low',
+      'trailing high \ud83c',
+      { nested: ['é', '🌲', { key: '߿ࠀ￿' }] },
+    ]
+    const encoder = new TextEncoder()
+    for (const sample of samples)
+      expect(measureRuntimeMessageBytes(sample)).toBe(
+        encoder.encode(JSON.stringify(sample)).byteLength,
+      )
+  })
+})

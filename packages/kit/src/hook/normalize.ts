@@ -102,7 +102,20 @@ function resolveHookAppId(registry: RuntimeRegistry, app: HookApp): AppId | unde
   return registry.getAppByRef(app)?.id
 }
 
+const hiddenDevtoolsApps = new WeakMap<HookApp, boolean>()
+
+// Component events call this on every render, so cache the answer per app.
 function isHiddenDevtoolsApp(app: HookApp): boolean {
+  const cached = hiddenDevtoolsApps.get(app)
+  if (cached !== undefined) return cached
+  const hidden = readHiddenDevtoolsApp(app)
+  // Vue sets `_instance` and `_container` after the first render, and an app mounts once.
+  // Before that the answer can still change, so only cache a mounted app.
+  if (app._instance) hiddenDevtoolsApps.set(app, hidden)
+  return hidden
+}
+
+function readHiddenDevtoolsApp(app: HookApp): boolean {
   if (
     isViteDevtoolsCustomElement(app._instance) ||
     isViteDevtoolsCustomElement((app as { _container?: { host?: unknown } })._container?.host)

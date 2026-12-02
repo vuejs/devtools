@@ -76,15 +76,16 @@ class TreeAccumulator {
   private bytes = 0
   trusted = true
 
-  constructor(event: DevtoolsRpcEvent) {
-    this.append(event.patches ?? [])
+  constructor(size: TreeEventSize) {
+    this.append(size)
   }
 
-  append(patches: ComponentTreePatch[]): void {
-    for (const patch of patches) {
+  append({ patches, patchBytes }: TreeEventSize): void {
+    for (let index = 0; index < patches.length; index++) {
+      const patch = patches[index]!
       let cached = this.measurements.get(patch)
       if (!cached) {
-        cached = { bytes: measureRuntimeMessageBytes(patch), count: 0 }
+        cached = { bytes: patchBytes[index]!, count: 0 }
         this.measurements.set(patch, cached)
         const measurement = runtimePatches.get(patch)!
         const listener = (trusted: boolean) => {
@@ -100,7 +101,7 @@ class TreeAccumulator {
     }
   }
 
-  mergedBytes(next: DevtoolsRpcEvent): number {
+  mergedBytes(next: TreeEventSize): number {
     for (const patch of this.dirty) {
       const cached = this.measurements.get(patch)!
       const bytes = measureRuntimeMessageBytes(patch)
@@ -108,19 +109,44 @@ class TreeAccumulator {
       cached.bytes = bytes
     }
     this.dirty.clear()
-    const patches = next.patches ?? []
-    const separatorBytes = typeof TextEncoder === 'undefined' ? 2 : 1
     return (
-      measureRuntimeMessageBytes({ ...next, patches: [] }) +
+      next.envelopeBytes +
       this.bytes +
-      patches.reduce((sum, patch) => sum + measureRuntimeMessageBytes(patch), 0) +
-      Math.max(0, this.patches.length + patches.length - 1) * separatorBytes
+      sum(next.patchBytes) +
+      Math.max(0, this.patches.length + next.patches.length - 1) * separatorBytes()
     )
   }
 
   dispose(): void {
     for (const dispose of this.disposers) dispose()
   }
+}
+
+// A tree event serializes as its envelope with `"patches":[]` plus each patch and the
+// commas between them, so measuring the parts once gives both the event's own size
+// and its size merged into an accumulated batch.
+interface TreeEventSize {
+  envelopeBytes: number
+  patches: ComponentTreePatch[]
+  patchBytes: number[]
+}
+
+function measureTreeEvent(event: DevtoolsRpcEvent): { bytes: number; size?: TreeEventSize } {
+  if (!event.patches || !canAccumulateTree(event))
+    return { bytes: measureRuntimeMessageBytes(event) }
+  const patches = event.patches
+  const patchBytes = patches.map((patch) => measureRuntimeMessageBytes(patch))
+  const envelopeBytes = measureRuntimeMessageBytes({ ...event, patches: [] })
+  return {
+    bytes: envelopeBytes + sum(patchBytes) + Math.max(0, patches.length - 1) * separatorBytes(),
+    size: { envelopeBytes, patches, patchBytes },
+  }
+}
+
+function sum(values: number[]): number {
+  let total = 0
+  for (const value of values) total += value
+  return total
 }
 
 function canAccumulateTree(event: DevtoolsRpcEvent): boolean {
@@ -168,7 +194,7 @@ export function createRuntimeEventBuffer(
       return
     }
 
-    const bytes = measureRuntimeMessageBytes(event)
+    const { bytes, size } = measureTreeEvent(event)
     if (bytes > options.budget.transport.maxMessageBytes) {
       options.performance.recordDropped()
       if (event.type === 'timeline:eventAdded') {
@@ -181,13 +207,18 @@ export function createRuntimeEventBuffer(
     const key = getCoalescingKey(event)
     const existing = key ? keyedEntries.get(key) : undefined
     if (existing) {
-      const tree = existing.tree?.trusted && canAccumulateTree(event) ? existing.tree : undefined
+      const tree = existing.tree?.trusted && size ? existing.tree : undefined
       const mergedEvent = tree ? undefined : mergeRuntimeEvents(existing.event, event)
-      const mergedBytes = tree ? tree.mergedBytes(event) : measureRuntimeMessageBytes(mergedEvent)
+      // Keyed events other than tree patches replace the entry, so their size is known.
+      const mergedBytes = tree
+        ? tree.mergedBytes(size!)
+        : mergedEvent === event
+          ? bytes
+          : measureRuntimeMessageBytes(mergedEvent)
       if (mergedBytes <= options.budget.transport.maxMessageBytes) {
         bufferedBytes -= existing.bytes
         if (tree) {
-          tree.append(event.patches ?? [])
+          tree.append(size!)
           existing.event = { ...event, patches: tree.patches }
         } else {
           existing.tree?.dispose()
@@ -227,7 +258,7 @@ export function createRuntimeEventBuffer(
       bytes,
       event,
       key,
-      tree: canAccumulateTree(event) ? new TreeAccumulator(event) : undefined,
+      tree: size ? new TreeAccumulator(size) : undefined,
     }
     entries.push(entry)
     if (key) keyedEntries.set(key, entry)
@@ -367,10 +398,41 @@ export function measureRuntimeMessageBytes(value: unknown): number {
   try {
     const serialized = JSON.stringify(value)
     if (serialized === undefined) return 0
-    return typeof TextEncoder === 'undefined'
-      ? serialized.length * 2
-      : new TextEncoder().encode(serialized).byteLength
+    return typeof TextEncoder === 'undefined' ? serialized.length * 2 : measureUtf8Bytes(serialized)
   } catch {
     return Number.POSITIVE_INFINITY
   }
+}
+
+function separatorBytes(): number {
+  return typeof TextEncoder === 'undefined' ? 2 : 1
+}
+
+const NON_ASCII = /[\u0080-\uffff]/
+
+// Same length as `TextEncoder#encode`, without allocating the encoded copy.
+// Lone surrogates count as U+FFFD (3 bytes), as the encoder writes them.
+function measureUtf8Bytes(text: string): number {
+  const firstNonAscii = text.search(NON_ASCII)
+  if (firstNonAscii < 0) return text.length
+  let bytes = text.length
+  for (let index = firstNonAscii; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    if (code < 0x80) continue
+    if (code < 0x800) {
+      bytes += 1
+      continue
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        // A surrogate pair is 2 UTF-16 units and 4 UTF-8 bytes.
+        bytes += 2
+        index++
+        continue
+      }
+    }
+    bytes += 2
+  }
+  return bytes
 }

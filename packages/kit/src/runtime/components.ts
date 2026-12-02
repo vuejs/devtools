@@ -341,7 +341,7 @@ export class ComponentTreeStore {
       const record = this.registry.refreshChild(parent, child, cache)
       if (record && !record.hidden) {
         const node = this.toSnapshot(record)
-        const size = new TextEncoder().encode(JSON.stringify(node)).byteLength + 1
+        const size = measureRuntimeMessageBytes(node) + 1
         if (size > byteLimit) {
           this.deleteExpansion(id!)
           throw new Error('Component metadata exceeds the message budget')
