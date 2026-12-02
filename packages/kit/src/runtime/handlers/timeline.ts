@@ -27,6 +27,17 @@ export function registerTimelineHandlers(
     return { status: 1 }
   })
 
+  runtime.registerCommand('timeline:setPageOpen', (command) => {
+    const clientId = readString(command.payload, 'clientId')
+    const revision = readNumber(command.payload, 'revision')
+    const open = readBoolean(command.payload, 'open')
+    if (!clientId || revision == null || open == null)
+      return { status: 0, error: 'Invalid Timeline page state' }
+
+    timeline.setPageOpen(clientId, revision, open)
+    return { status: 1 }
+  })
+
   runtime.registerCommand('timeline:clear', async () => {
     await runtime.callPluginHook('timelineCleared', {})
     return { status: 1 }
