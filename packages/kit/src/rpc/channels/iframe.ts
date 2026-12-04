@@ -44,6 +44,14 @@ export function connectDevtoolsIframeClient(
     allowedOrigins: options.targetOrigin ? [options.targetOrigin] : undefined,
     functions: {},
   })
+  // Without this the page script only notices a closed or reloaded panel after its
+  // heartbeat times out (about 12s), and keeps collecting and emitting until then.
+  // Closing sends `bye`, so the page stops right away. A persisted pagehide means the
+  // whole tab enters the back/forward cache, page script included, so keep the channel.
+  const closeOnPageHide = (event: Event) => {
+    if (!(event as PageTransitionEvent).persisted) channel.close()
+  }
+  clientWindow.addEventListener('pagehide', closeOnPageHide)
   const query = <T>(request: RuntimeQuery): Promise<T> =>
     channel.call(DEVTOOLS_RPC_QUERY, request) as Promise<T>
   return {
@@ -53,7 +61,10 @@ export function connectDevtoolsIframeClient(
     commandCustom: (request) => channel.call(DEVTOOLS_RPC_COMMAND, request),
     onEvent: (handler) => channel.on(DEVTOOLS_RPC_EVENT, handler),
     onConnectionChanged: (handler) => channel.events.on('status:updated', handler),
-    dispose: () => channel.close(),
+    dispose: () => {
+      clientWindow.removeEventListener('pagehide', closeOnPageHide)
+      channel.close()
+    },
   }
 }
 
