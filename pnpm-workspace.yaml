@@ -7,24 +7,24 @@ catalog:
   safe-stable-stringify: ^3.0.1
   '@modelcontextprotocol/client': ^2.4.0
   '@devframes/agentic': ^1.4.0
-  cac: ^7.1.0
+  cac: ^7.1.1
   zod: ^4.6.7
   colorjs.io: ^0.7.1
   '@antfu/design': ^0.6.0
   '@iconify-json/carbon': ^1.2.30
   '@iconify-json/ic': ^1.2.4
-  '@iconify-json/logos': ^1.2.20
+  '@iconify-json/logos': ^1.2.21
   '@iconify-json/ri': ^1.2.10
-  '@types/chrome': ^0.3.7
-  '@types/node': ^26.6.6
+  '@types/chrome': ^0.3.9
+  '@types/node': ^26.6.11
   '@unocss/reset': ^66.13.0
   '@vitejs/devtools': ^0.8.3
   '@vitejs/devtools-kit': ^0.8.3
-  '@vitejs/plugin-vue': ^6.0.11
+  '@vitejs/plugin-vue': ^6.1.1
   '@vitest/coverage-v8': 4.1.11
   '@vue/test-utils': ^2.6.0
-  '@vueuse/core': ^15.0.0
-  '@types/d3-selection': ^3.0.12
+  '@vueuse/core': ^15.1.0
+  '@types/d3-selection': ^3.0.13
   '@types/d3-force': ^3.0.10
   '@types/d3-zoom': ^3.0.9
   devframe: ^1.4.0
@@ -36,21 +36,21 @@ catalog:
   happy-dom: ^21.0.4
   nano-staged: ^1.0.2
   pinia: ^4.1.0
-  playwright: ^1.65.1
+  playwright: ^1.65.2
   pkg-pr-new: 0.0.88
   splitpanes: ^4.1.2
   simple-git-hooks: ^2.14.0
   taze: ^21.3.0
-  tsdown: ^0.23.7
+  tsdown: ^0.23.8
   typescript: ^6.0.3
   unocss: ^66.13.0
-  vite: ^8.3.8
-  vite-plus: ^1.7.0
+  vite: ^8.4.1
+  vite-plus: ^1.9.0
   vitest: 4.1.11
-  vue: ^3.5.45
+  vue: ^3.5.47
   vue-tsc: ^3.3.14
   vue-virtual-scroller: ^3.0.5
-  vue-router: ^5.5.1
+  vue-router: ^5.6.1
   '@clack/prompts': ^1.9.0
   archiver: ^8.0.0
   bumpp: ^12.3.0
@@ -69,7 +69,7 @@ overrides:
   '@vitejs/devtools-kit': ^0.8.3
   crossws: ^0.4.17
   devframe: ^1.4.0
-  vite: ^8.3.8
+  vite: ^8.4.1
 
 catalogMode: prefer
 

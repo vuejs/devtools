@@ -14,10 +14,10 @@
     "@iconify-json/ph": "^1.2.2",
     "@unocss/reset": "catalog:",
     "@unocss/transformer-directives": "^66.13.0",
-    "@vue/runtime-dom": "3.6.0-rc.5",
+    "@vue/runtime-dom": "~3.6.0-rc.18",
     "colorjs.io": "^0.7.1",
-    "reka-ui": "^2.11.0",
-    "vue": "3.6.0-rc.5"
+    "reka-ui": "^2.12.0",
+    "vue": "~3.6.0-rc.18"
   },
   "devDependencies": {
     "@vitejs/devtools": "catalog:",
