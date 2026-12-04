@@ -247,6 +247,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         components.resetTrackingCache()
         registry.resetComponentTracking()
         componentState.clear()
+        scheduler.clear()
         timelineValueHandles.clear()
       }
       performance.setCollectionState(active, attachedClients)
