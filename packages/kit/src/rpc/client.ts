@@ -1,12 +1,13 @@
 import { createRpcClient } from 'devframe/rpc/client'
 import type { RuntimeCommand, RuntimeQuery } from '../runtime'
 import type { RuntimeRequests } from '../protocol/requests'
-import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENT, DEVTOOLS_RPC_QUERY } from './constants'
+import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS, DEVTOOLS_RPC_QUERY } from './constants'
 import type { DevtoolsRpcChannel } from './channel'
-import type {
-  DevtoolsRpcClientFunctions,
-  DevtoolsRpcEventHandler,
-  DevtoolsRpcServerFunctions,
+import {
+  parseDevtoolsRpcEventBatch,
+  type DevtoolsRpcClientFunctions,
+  type DevtoolsRpcEventHandler,
+  type DevtoolsRpcServerFunctions,
 } from './types'
 
 export interface CreateDevtoolsRpcClientOptions {
@@ -26,8 +27,9 @@ export function createDevtoolsRpcClient(
   const eventHandlers = new Set<DevtoolsRpcEventHandler>()
   const rpc = createRpcClient<DevtoolsRpcServerFunctions, DevtoolsRpcClientFunctions>(
     {
-      [DEVTOOLS_RPC_EVENT](event) {
-        eventHandlers.forEach((handler) => handler(event))
+      [DEVTOOLS_RPC_EVENTS](batch) {
+        for (const event of parseDevtoolsRpcEventBatch(batch))
+          eventHandlers.forEach((handler) => handler(event))
       },
     },
     {
