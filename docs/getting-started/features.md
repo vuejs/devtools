@@ -22,7 +22,7 @@ The Components tab shows the component tree and state. You can edit state values
 
 ## Timeline
 
-The Timeline tab shows performance events, including the time spent rendering and updating components.
+The Timeline tab shows performance events, including the time spent rendering and updating components. Component performance is recorded while the Timeline tab is open, including when the panel is collapsed.
 
 ![timeline](/features/timeline.png)
 

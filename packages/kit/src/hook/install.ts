@@ -86,6 +86,11 @@ export function installDevtoolsHook(options: InstallDevtoolsHookOptions): Instal
           options.runtime.performance.recordDropped()
           return
         }
+        if (
+          (eventName === 'perf:start' || eventName === 'perf:end') &&
+          !options.runtime.isPerfEventUsed(eventName, payload[2], payload[3] as string)
+        )
+          return
         const event = normalizeHookEvent(options.runtime.registry, eventName, payload)
         if (event) options.runtime.dispatch(event)
       }),

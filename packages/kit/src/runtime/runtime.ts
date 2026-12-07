@@ -52,6 +52,8 @@ export interface DevtoolsRuntime extends RuntimeRequests {
   readonly registry: RuntimeRegistry
   readonly scheduler: RuntimeScheduler
   isCollectionActive(): boolean
+  /** Whether the Timeline, update highlighting or Vapor update detection uses this measure. */
+  isPerfEventUsed(type: 'perf:start' | 'perf:end', instance: unknown, phase: string): boolean
   setCollectionActive(active: boolean, attachedClients?: number): void
   dispatch(event: RuntimeEvent): void
   registerQuery<T>(type: string, handler: RuntimeQueryHandler<T>): () => void
@@ -238,12 +240,20 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     isCollectionActive() {
       return collectionActive
     },
+    isPerfEventUsed(type, instance, phase) {
+      return (
+        !!timeline?.isPerformanceRecorded() ||
+        !!highlight?.isEnabled() ||
+        (type === 'perf:end' && isVaporUpdateMeasure(instance, phase))
+      )
+    },
     setCollectionActive(active, clientCount = attachedClients) {
       collectionActive = active
       attachedClients = clientCount
       if (!active && clientCount === 0) {
         cancelComponentInspection()
         highlight?.clear()
+        timeline?.resetPages()
         components.resetTrackingCache()
         registry.resetComponentTracking()
         componentState.clear()
