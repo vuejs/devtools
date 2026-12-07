@@ -1,0 +1,206 @@
+// @vitest-environment happy-dom
+
+import type { App } from 'vue'
+import type { ComponentTreeNodeSnapshot } from '../../../packages/kit/src/protocol'
+import type { InstalledDevtoolsHook } from '../../../packages/kit/src/hook/install'
+import type { DevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
+import {
+  createApp,
+  defineComponent,
+  getCurrentInstance,
+  h,
+  nextTick,
+  ref,
+  setDevtoolsHook,
+  type ComponentInternalInstance,
+} from 'vue'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { installDevtoolsHook } from '../../../packages/kit/src/hook/install'
+import { createDevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
+import { applyComponentTreePatches } from '../../../packages/client/src/utils/component-tree-patches'
+
+let app: App | undefined
+let runtime: DevtoolsRuntime | undefined
+let installed: InstalledDevtoolsHook | undefined
+
+afterEach(() => {
+  app?.unmount()
+  installed?.dispose()
+  runtime?.dispose()
+  setDevtoolsHook(undefined!, {})
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+// Root and Main are expanded by the initial snapshot; List is visible but collapsed.
+async function mountList() {
+  runtime = createDevtoolsRuntime({ budget: { components: { updateDebounceMs: 0 } } })
+  installed = installDevtoolsHook({ runtime, target: {} })
+  vi.stubGlobal('__VUE_DEVTOOLS_GLOBAL_HOOK__', installed.hook)
+  setDevtoolsHook(installed.hook as never, globalThis)
+
+  const count = ref(0)
+  const cells: ComponentInternalInstance[] = []
+  const Cell = defineComponent({
+    name: 'Cell',
+    emits: ['picked'],
+    setup(_, { emit }) {
+      cells.push(getCurrentInstance()!)
+      return () => h('span', { onClick: () => emit('picked', 1) })
+    },
+  })
+  const Row = defineComponent({ name: 'Row', render: () => h('li', [h(Cell)]) })
+  const List = defineComponent({
+    name: 'List',
+    render: () =>
+      h(
+        'ul',
+        Array.from({ length: count.value }, (_, index) => h(Row, { key: index })),
+      ),
+  })
+  const Main = defineComponent({ name: 'Main', render: () => h('main', [h(List)]) })
+  app = createApp({ name: 'Root', render: () => h('div', [h(Main)]) })
+  const el = document.createElement('div')
+  document.body.append(el)
+  app.mount(el)
+  await nextTick()
+
+  const appId = runtime.registry.listApps()[0]!.id
+  const snapshot = await runtime.query({ type: 'components:treeSnapshot', appId })
+  let nodes: ComponentTreeNodeSnapshot[] = snapshot.nodes
+  runtime.subscribe('components:treePatched', (event) => {
+    nodes = applyComponentTreePatches(nodes, event.patches)
+  })
+  const list = nodes.find((node) => node.name === 'List')!
+  return {
+    appId,
+    count,
+    cells,
+    list,
+    nodes: () => nodes,
+    node: (id: string) => nodes.find((node) => node.id === id),
+  }
+}
+
+describe('components added outside the expanded tree', () => {
+  it('counts children of a collapsed node without recording them', async () => {
+    const tree = await mountList()
+    tree.count.value = 50
+    await nextTick()
+
+    expect(tree.node(tree.list.id)?.childCount).toBe(50)
+    expect(tree.nodes().some((node) => node.name === 'Row')).toBe(false)
+    for (const cell of tree.cells) expect(runtime!.registry.getComponentId(cell)).toBeUndefined()
+
+    tree.count.value = 20
+    await nextTick()
+    expect(tree.node(tree.list.id)?.childCount).toBe(20)
+  })
+
+  it('loads the same children, with uid-based ids, when the node expands', async () => {
+    const tree = await mountList()
+    tree.count.value = 30
+    await nextTick()
+
+    const page = await runtime!.query({
+      type: 'components:treeChildren',
+      appId: tree.appId,
+      payload: { componentId: tree.list.id },
+    })
+    const rows = page.nodes.filter((node: ComponentTreeNodeSnapshot) => node.name === 'Row')
+    expect(rows).toHaveLength(30)
+    const listInstance = tree.cells[0]!.parent!.parent!
+    const rowUids = (listInstance.subTree.children as Array<{ component: { uid: number } }>).map(
+      (vnode) => `${tree.appId}:${vnode.component.uid}`,
+    )
+    expect(rows.map((row: ComponentTreeNodeSnapshot) => row.id)).toEqual(rowUids)
+    expect(rows.every((row: ComponentTreeNodeSnapshot) => row.childCount === 1)).toBe(true)
+  })
+
+  it('keeps inserting children of an expanded node', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    tree.count.value = 10
+    await nextTick()
+
+    const rows = tree.nodes().filter((node) => node.name === 'Row')
+    expect(rows).toHaveLength(10)
+    expect(rows.every((row) => row.childCount === 1)).toBe(true)
+    // Cells sit under collapsed rows, so they are counted but not recorded.
+    expect(tree.nodes().some((node) => node.name === 'Cell')).toBe(false)
+  })
+
+  it('records a collapsed component when update highlighting measures it', async () => {
+    const tree = await mountList()
+    tree.count.value = 3
+    await nextTick()
+    await runtime!.command({
+      type: 'components:setHighlightUpdates',
+      payload: { enabled: true },
+    })
+    const cell = tree.cells[1]!
+    runtime!.dispatch({
+      type: 'perf:start',
+      appId: tree.appId,
+      instance: cell,
+      phase: 'patch',
+      timestamp: 1,
+      time: 1,
+    })
+    runtime!.dispatch({
+      type: 'perf:end',
+      appId: tree.appId,
+      instance: cell,
+      phase: 'patch',
+      timestamp: 3,
+      time: 3,
+    })
+
+    const id = runtime!.registry.getComponentId(cell)
+    expect(id).toBe(`${tree.appId}:${cell.uid}`)
+    expect(runtime!.registry.getComponent(id!)?.lastUpdateMs).toBe(2)
+  })
+
+  it('pairs nested update measures of collapsed components by instance', async () => {
+    const tree = await mountList()
+    tree.count.value = 2
+    await nextTick()
+    await runtime!.command({
+      type: 'components:setHighlightUpdates',
+      payload: { enabled: true },
+    })
+    const cell = tree.cells[0]!
+    const row = cell.parent!
+    const measure = (type: 'perf:start' | 'perf:end', instance: object, timestamp: number) =>
+      runtime!.dispatch({
+        type,
+        appId: tree.appId,
+        instance,
+        phase: 'patch',
+        timestamp,
+        time: timestamp,
+      })
+    // A parent's patch contains its child's patch.
+    measure('perf:start', row, 1)
+    measure('perf:start', cell, 2)
+    measure('perf:end', cell, 3)
+    measure('perf:end', row, 7)
+
+    expect(runtime!.registry.getComponent(`${tree.appId}:${cell.uid}`)?.lastUpdateMs).toBe(1)
+    expect(runtime!.registry.getComponent(`${tree.appId}:${row.uid}`)?.lastUpdateMs).toBe(6)
+  })
+
+  it('links a Timeline component event to its collapsed component', async () => {
+    const tree = await mountList()
+    tree.count.value = 3
+    await nextTick()
+    const events: unknown[] = []
+    runtime!.subscribe('timeline:eventAdded', (event) => events.push(event))
+
+    const cell = tree.cells[2]!
+    ;(cell.subTree.el as HTMLElement).click()
+    await nextTick()
+
+    expect(JSON.stringify(events)).toContain(`${tree.appId}:${cell.uid}`)
+  })
+})

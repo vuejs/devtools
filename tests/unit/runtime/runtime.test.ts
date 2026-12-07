@@ -264,6 +264,12 @@ describe('DevtoolsRuntime', () => {
         time: 1,
       })
     await runtime.query({ type: 'components:treeSnapshot', appId: 'app:0' })
+    // A component below the loaded tree is reached through search, which records it.
+    await runtime.query({
+      type: 'components:search',
+      appId: 'app:0',
+      payload: { filter: 'FixtureComponent3' },
+    })
     await runtime.query({
       type: 'components:stateSnapshot',
       appId: 'app:0',

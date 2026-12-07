@@ -10,7 +10,8 @@ import { createComponentTreeFixture } from '../fixtures'
 
 // Measures what a connected panel costs the page's main thread when the app mounts
 // and re-renders many visible components. Runs through the real RPC server, a real
-// structured-clone MessagePort and the client. Set BENCH_SIZES / BENCH_RUNS to change scale.
+// structured-clone MessagePort and the client. Opt in with BENCH=1; BENCH_SIZES / BENCH_RUNS
+// change scale.
 const SIZES = (process.env.BENCH_SIZES ?? '2000,10000,20000').split(',').map(Number)
 const RUNS = Number(process.env.BENCH_RUNS ?? 5)
 const UPDATES_PER_COMPONENT = 3
@@ -181,7 +182,7 @@ async function runOnce(size: number) {
   return { mount, update }
 }
 
-describe('event transport while a panel is connected', () => {
+describe.skipIf(!process.env.BENCH)('event transport while a panel is connected', () => {
   it('reports mount and update bursts', { timeout: 600_000 }, async () => {
     const rows: Array<Record<string, string | number>> = []
     await runOnce(500) // warm up

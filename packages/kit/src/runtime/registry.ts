@@ -467,6 +467,31 @@ export class RuntimeRegistry {
     }
   }
 
+  /**
+   * Returns the instance's record, creating it and any unrecorded ancestors below the
+   * nearest recorded one. Components added in collapsed subtrees have no record.
+   */
+  ensureComponentFromInstance(instance: InstanceRef): ComponentRecord | undefined {
+    const missing: InstanceRef[] = []
+    const visited = new Set<InstanceRef>()
+    let current: InstanceRef | undefined = instance
+    while (current && !visited.has(current)) {
+      visited.add(current)
+      const componentId = this.getComponentId(current)
+      let record = componentId ? this.getComponent(componentId) : undefined
+      if (record) {
+        const time = Date.now()
+        for (const child of missing.reverse()) {
+          record = this.ensureComponent(record.appId, child, record.instance, time)
+          if (!record) return
+        }
+        return record
+      }
+      missing.push(current)
+      current = readObjectProperty(current, 'parent')
+    }
+  }
+
   getComponentDepth(record: ComponentRecord): number {
     const app = this.apps.get(record.appId)
     if (!app) return 0
