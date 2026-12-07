@@ -14,6 +14,7 @@ import {
 import {
   DEFAULT_DEVTOOLS_RPC_CHANNEL_ID,
   DEVTOOLS_IFRAME_RPC_CONNECT,
+  DEVTOOLS_IFRAME_RPC_DISCONNECT,
   DEVTOOLS_IFRAME_RPC_SOURCE,
 } from '../../../packages/kit/src/rpc/constants'
 import { createDevtoolsRpcServer } from '../../../packages/kit/src/rpc/server'
@@ -64,6 +65,37 @@ describe('iframe RPC channel', () => {
     await expect(client.query({ type: 'runtime:health' })).resolves.toMatchObject({
       status: 'ready',
     })
+  })
+
+  it('detaches when the bridge says goodbye without a port close event', async () => {
+    const host = createWindowFixture('https://client.test')
+    runtime = createDevtoolsRuntime({ collectionInitiallyActive: false })
+    server = createDevtoolsRpcServer(runtime)
+    disposeHost = startExtensionPageRpcHost(server, { window: host.window })
+    const ports = new MessageChannel()
+    try {
+      host.dispatch({
+        data: {
+          source: DEVTOOLS_IFRAME_RPC_SOURCE,
+          type: DEVTOOLS_IFRAME_RPC_CONNECT,
+          channelId: DEFAULT_DEVTOOLS_RPC_CHANNEL_ID,
+        },
+        origin: 'https://client.test',
+        ports: [ports.port2],
+        source: host.window,
+      } as unknown as MessageEvent)
+      expect(runtime.isCollectionActive()).toBe(true)
+
+      // Keep port1 open, so only the message can detach the runtime.
+      ports.port1.postMessage({
+        source: DEVTOOLS_IFRAME_RPC_SOURCE,
+        type: DEVTOOLS_IFRAME_RPC_DISCONNECT,
+      })
+      await expect.poll(() => runtime!.isCollectionActive()).toBe(false)
+      expect(runtime.performance.snapshot().attachedClients).toBe(0)
+    } finally {
+      ports.port1.close()
+    }
   })
 
   it('ignores invalid sources, origins, and channel ids', () => {
