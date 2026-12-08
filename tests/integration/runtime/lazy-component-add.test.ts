@@ -17,6 +17,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installDevtoolsHook } from '../../../packages/kit/src/hook/install'
 import { createDevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
+import { createPluginController } from '../../../packages/kit/src/plugin'
 import { applyComponentTreePatches } from '../../../packages/client/src/utils/component-tree-patches'
 
 let app: App | undefined
@@ -200,6 +201,38 @@ describe('components added outside the expanded tree', () => {
     expect(invalidated).toEqual([
       expect.objectContaining({ componentId: row.id, reason: 'remove' }),
     ])
+  })
+
+  it('lists every mounted instance to plugins, recorded or not', async () => {
+    const tree = await mountList()
+    tree.count.value = 5
+    await nextTick()
+    const plugins = createPluginController(runtime!)
+    let instances: object[] = []
+    await plugins.register({ id: 'test:instances', label: 'Instances', app }, async (api) => {
+      instances = await api.getComponentInstances(app!)
+    })
+    await plugins.activate()
+    await vi.waitFor(() => expect(instances.length).toBeGreaterThan(0))
+
+    const names = instances.map((instance) => (instance as { type: { name?: string } }).type.name)
+    // Root, Main, List, then five Rows that each hold a Cell.
+    expect(names.filter((name) => name === 'Row')).toHaveLength(5)
+    expect(names.filter((name) => name === 'Cell')).toHaveLength(5)
+    for (const cell of tree.cells) expect(instances).toContain(cell)
+    plugins.dispose()
+  })
+
+  it('resolves names of unrecorded instances that plugins pass in', async () => {
+    const tree = await mountList()
+    tree.count.value = 2
+    await nextTick()
+    const cell = tree.cells[0]!
+    expect(runtime!.registry.getComponentId(cell)).toBeUndefined()
+
+    await expect(
+      runtime!.query({ type: 'components:getName', payload: { instance: cell } }),
+    ).resolves.toBe('Cell')
   })
 
   it('records a collapsed component when update highlighting measures it', async () => {

@@ -377,6 +377,31 @@ export class RuntimeRegistry {
     return records
   }
 
+  /**
+   * Lists the app's mounted component instances by walking the live tree, without
+   * recording them. Components outside the expanded DevTools tree have no record.
+   */
+  listComponentInstances(appId: AppId): InstanceRef[] {
+    const root = this.apps.get(appId)?.rootInstance
+    if (!root) return []
+    const seen = new Set<InstanceRef>()
+    const stack: InstanceRef[] = [root]
+    const instances: InstanceRef[] = []
+    while (stack.length) {
+      const instance = stack.pop()!
+      if (seen.has(instance) || isBeingDestroyed(instance)) continue
+      seen.add(instance)
+      instances.push(instance)
+      const children = this.getInstanceChildren(instance).map((child) => child.instance)
+      if (isKeepAlive(instance))
+        for (const cached of getKeepAliveCachedInstances(instance))
+          if (!children.includes(cached)) children.push(cached)
+      // Reversed so the walk visits children in render order.
+      for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]!)
+    }
+    return instances
+  }
+
   removeComponent(
     appId: AppId,
     componentId?: ComponentId,
