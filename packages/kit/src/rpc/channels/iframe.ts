@@ -5,7 +5,8 @@ import { DEFAULT_DEVTOOLS_RPC_CHANNEL_ID } from '../constants'
 import { connectPanelChannel } from 'devframe/in-page-channel'
 import type { DevtoolsInPageProtocol } from '../types'
 import type { RuntimeQuery } from '../../runtime'
-import { DEVTOOLS_RPC_QUERY, DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENT } from '../constants'
+import { DEVTOOLS_RPC_QUERY, DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS } from '../constants'
+import { parseDevtoolsRpcEventBatch } from '../types'
 
 export interface StartIframeDevtoolsRpcHostOptions {
   window?: Window
@@ -59,7 +60,10 @@ export function connectDevtoolsIframeClient(
     queryCustom: query,
     command: (request) => channel.call(DEVTOOLS_RPC_COMMAND, request),
     commandCustom: (request) => channel.call(DEVTOOLS_RPC_COMMAND, request),
-    onEvent: (handler) => channel.on(DEVTOOLS_RPC_EVENT, handler),
+    onEvent: (handler) =>
+      channel.on(DEVTOOLS_RPC_EVENTS, (batch) => {
+        for (const event of parseDevtoolsRpcEventBatch(batch)) handler(event)
+      }),
     onConnectionChanged: (handler) => channel.events.on('status:updated', handler),
     dispose: () => {
       clientWindow.removeEventListener('pagehide', closeOnPageHide)

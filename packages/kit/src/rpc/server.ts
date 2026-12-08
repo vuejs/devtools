@@ -7,7 +7,7 @@ import type { DevtoolsInPageProtocol } from './types'
 import { createRpcServer } from 'devframe/rpc/server'
 import type { DevtoolsRuntime } from '../runtime'
 import { markDevToolsClientConnected } from '../plugin/lifecycle'
-import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENT, DEVTOOLS_RPC_QUERY } from './constants'
+import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS, DEVTOOLS_RPC_QUERY } from './constants'
 import type { DevtoolsRpcChannel, DevtoolsRpcChannelHandle } from './channel'
 import type { DevtoolsRpcClientFunctions, DevtoolsRpcServerFunctions } from './types'
 import { createRuntimeEventBuffer, measureRuntimeMessageBytes } from './event-buffer'
@@ -48,11 +48,11 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
   const eventBuffer = createRuntimeEventBuffer({
     budget: runtime.budget,
     performance: runtime.performance,
-    async emit(event) {
-      for (const channel of pageChannels) channel.emit(DEVTOOLS_RPC_EVENT, event)
+    async emit(batch) {
+      for (const channel of pageChannels) channel.emit(DEVTOOLS_RPC_EVENTS, batch)
       await rpc.broadcast.$callRaw({
-        method: DEVTOOLS_RPC_EVENT,
-        args: [event],
+        method: DEVTOOLS_RPC_EVENTS,
+        args: [batch],
         event: true,
         optional: true,
       })
