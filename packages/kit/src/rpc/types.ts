@@ -71,6 +71,8 @@ export function toDevtoolsRpcEvent(event: RuntimeDomainEvent): DevtoolsRpcEvent 
     case 'component:emit':
     case 'perf:start':
     case 'perf:end':
+    // No client reads it; tree patches and state invalidation carry the changes.
+    case 'components:changed':
       return
   }
 

@@ -165,6 +165,45 @@ describe('components added outside the expanded tree', () => {
     expect(nodes.find((node) => node.id === tree.list.id)?.childCount).toBe(5)
   })
 
+  it.each(['collapsed', 'expanded'] as const)(
+    'removes cleared children of a %s node',
+    async (mode) => {
+      const tree = await mountList()
+      if (mode === 'expanded') runtime!.components.expand(tree.appId, tree.list.id)
+      tree.count.value = 20
+      await nextTick()
+      await runtime!.scheduler.flush()
+      tree.count.value = 0
+      await nextTick()
+      await runtime!.scheduler.flush()
+
+      expect(tree.nodes().some((node) => node.name === 'Row' || node.name === 'Cell')).toBe(false)
+      expect(tree.node(tree.list.id)?.childCount).toBe(0)
+    },
+  )
+
+  it('still invalidates the state of an inspected component when it is removed', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    tree.count.value = 3
+    await nextTick()
+    await runtime!.scheduler.flush()
+    const row = tree.nodes().find((node) => node.name === 'Row')!
+    await runtime!.query({
+      type: 'components:stateSnapshot',
+      appId: tree.appId,
+      payload: { componentId: row.id },
+    })
+    const invalidated: Array<{ componentId?: string; reason?: string }> = []
+    runtime!.subscribe('components:stateInvalidated', (event) => invalidated.push(event))
+    tree.count.value = 0
+    await nextTick()
+
+    expect(invalidated).toEqual([
+      expect.objectContaining({ componentId: row.id, reason: 'remove' }),
+    ])
+  })
+
   it('lists every mounted instance to plugins, recorded or not', async () => {
     const tree = await mountList()
     tree.count.value = 5

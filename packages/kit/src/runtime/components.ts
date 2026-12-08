@@ -414,6 +414,11 @@ export class ComponentTreeStore {
     return this.visibleNodesByApp.get(appId)?.has(componentId) === true
   }
 
+  /** Whether a removed component without a record still counts toward a visible parent. */
+  isPendingChild(instance: InstanceRef): boolean {
+    return this.pendingParents.has(instance)
+  }
+
   /** Whether a component added under this parent is inserted into the tree right away. */
   isTrackingChildrenOf(appId: AppId, parentId: ComponentId): boolean {
     return (
