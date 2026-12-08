@@ -14,6 +14,8 @@ const ROWS = (process.env.BENCH_ROWS ?? '1000,5000,10000').split(',').map(Number
 const RUNS = Number(process.env.BENCH_RUNS ?? 5)
 // BENCH_PHASE=remove measures clearing the mounted list instead of mounting it.
 const PHASE = (process.env.BENCH_PHASE ?? 'mount') as Phase
+// BENCH_MAX_BUFFERED raises the buffer limit so older code can be measured without drops.
+const MAX_BUFFERED = Number(process.env.BENCH_MAX_BUFFERED) || undefined
 // Without an installed hook, Vue's development build buffers every hook event for a
 // later replay, so a page with the hook installed and no panel is the baseline.
 const MODES: Mode[] = ['closed', 'collapsed', 'expanded']
@@ -49,13 +51,18 @@ describe.skipIf(!process.env.BENCH)('mounting a list in Chromium', () => {
       await page.addScriptTag({ content: script })
       const runBench = (mode: Mode, rows: number) =>
         page.evaluate(
-          ([mode, rows, phase]) =>
+          ([mode, rows, phase, maxBuffered]) =>
             (
               globalThis as unknown as {
-                runMountBench(mode: string, rows: number, phase: string): Promise<Sample>
+                runMountBench(
+                  mode: string,
+                  rows: number,
+                  phase: string,
+                  maxBufferedEvents?: number,
+                ): Promise<Sample>
               }
-            ).runMountBench(mode, rows, phase),
-          [mode, rows, PHASE] as const,
+            ).runMountBench(mode, rows, phase, maxBuffered),
+          [mode, rows, PHASE, MAX_BUFFERED] as const,
         )
 
       for (const mode of MODES) await runBench(mode, 200)

@@ -38,7 +38,12 @@ const Row = defineComponent({
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function run(mode: Mode, rows: number, phase: Phase = 'mount'): Promise<Sample> {
+async function run(
+  mode: Mode,
+  rows: number,
+  phase: Phase = 'mount',
+  maxBufferedEvents?: number,
+): Promise<Sample> {
   const count = ref(0)
   const List = defineComponent({
     name: 'List',
@@ -56,7 +61,7 @@ async function run(mode: Mode, rows: number, phase: Phase = 'mount'): Promise<Sa
   let dispose = () => {}
   let verify = () => true
   {
-    const runtime = createDevtoolsRuntime()
+    const runtime = createDevtoolsRuntime({ budget: { timeline: { maxBufferedEvents } } })
     const installed = installDevtoolsHook({ runtime, target: {} })
     setDevtoolsHook(installed.hook as never, globalThis)
     if (mode === 'closed') {
