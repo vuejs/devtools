@@ -124,12 +124,45 @@ describe('components added outside the expanded tree', () => {
     runtime!.components.expand(tree.appId, tree.list.id)
     tree.count.value = 10
     await nextTick()
+    // Children of an expanded node are recorded after the render, in scheduler slices.
+    expect(tree.nodes().some((node) => node.name === 'Row')).toBe(false)
+    await runtime!.scheduler.flush()
 
     const rows = tree.nodes().filter((node) => node.name === 'Row')
     expect(rows).toHaveLength(10)
     expect(rows.every((row) => row.childCount === 1)).toBe(true)
     // Cells sit under collapsed rows, so they are counted but not recorded.
     expect(tree.nodes().some((node) => node.name === 'Cell')).toBe(false)
+  })
+
+  it('drops a deferred add when the component unmounts before it runs', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    tree.count.value = 10
+    await nextTick()
+    tree.count.value = 4
+    await nextTick()
+    await runtime!.scheduler.flush()
+
+    expect(tree.nodes().filter((node) => node.name === 'Row')).toHaveLength(4)
+    expect(tree.node(tree.list.id)?.childCount).toBe(4)
+  })
+
+  it('counts a deferred child once when a new snapshot collapses its parent first', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    tree.count.value = 5
+    await nextTick()
+    // A reconnecting panel reloads the tree, which resets expanded nodes.
+    const snapshot = await runtime!.query({ type: 'components:treeSnapshot', appId: tree.appId })
+    let nodes: ComponentTreeNodeSnapshot[] = snapshot.nodes
+    runtime!.subscribe('components:treePatched', (event) => {
+      nodes = applyComponentTreePatches(nodes, event.patches)
+    })
+    await runtime!.scheduler.flush()
+
+    expect(nodes.some((node) => node.name === 'Row')).toBe(false)
+    expect(nodes.find((node) => node.id === tree.list.id)?.childCount).toBe(5)
   })
 
   it('lists every mounted instance to plugins, recorded or not', async () => {
@@ -183,6 +216,23 @@ describe('components added outside the expanded tree', () => {
     expect(apps.find((entry: { id: string }) => entry.id === tree.appId)?.componentCount).toBe(4)
     render(null, container)
     plugins.dispose()
+  })
+
+  it('dispatches a deferred add to subscribers before its remove', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    const order: string[] = []
+    runtime!.subscribe('component:add', () => order.push('add'))
+    runtime!.subscribe('component:remove', () => order.push('remove'))
+    tree.count.value = 1
+    await nextTick()
+    tree.count.value = 0
+    await nextTick()
+    await runtime!.scheduler.flush()
+
+    // Row and Cell each mount and unmount once.
+    expect(order.filter((type) => type === 'add')).toHaveLength(2)
+    expect(order.indexOf('remove')).toBeGreaterThan(order.lastIndexOf('add'))
   })
 
   it('resolves names of unrecorded instances that plugins pass in', async () => {

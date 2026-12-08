@@ -493,9 +493,17 @@ export class ComponentTreeStore {
     const cache = new ComponentDomOrderCache()
     for (const id of ids) {
       const child = this.registry.getComponent(id, parent.appId)
-      if (!child) continue
+      const node = nodes.get(id)
+      if (!child || !node) continue
       this.registry.refreshDomOrder(child, cache)
-      patches.push(...this.upsert(child, false))
+      // A parent's render only moves its children. Their other fields change through
+      // their own events, so compare position only instead of rebuilding each snapshot.
+      const changes: Partial<ComponentSnapshot> = {}
+      if (!isEqualNumberLists(node.domOrder, child.domOrder)) changes.domOrder = child.domOrder
+      if (node.renderKey !== child.renderKey) changes.renderKey = child.renderKey
+      if (!Object.keys(changes).length) continue
+      nodes.set(id, { ...node, ...changes })
+      patches.push({ op: 'update', id, changes })
     }
     const after = sort()
     if (after.some((id, index) => id !== before[index])) {
