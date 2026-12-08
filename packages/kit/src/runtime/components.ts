@@ -414,6 +414,50 @@ export class ComponentTreeStore {
     return this.visibleNodesByApp.get(appId)?.has(componentId) === true
   }
 
+  /** Whether a component added under this parent is inserted into the tree right away. */
+  isTrackingChildrenOf(appId: AppId, parentId: ComponentId): boolean {
+    return (
+      this.budget.autoTrack &&
+      this.isVisible(appId, parentId) &&
+      this.getExpandedNodes(appId).has(parentId)
+    )
+  }
+
+  /**
+   * Counts a child added under a visible, collapsed parent without reading its metadata.
+   * The child is read from the live instance when the parent expands.
+   */
+  addPendingChild(
+    appId: AppId,
+    parentId: ComponentId,
+    instance: InstanceRef,
+  ): ComponentTreePatchBatch | undefined {
+    if (!this.isVisible(appId, parentId)) return
+    let pending = this.pendingChildren.get(parentId)
+    if (!pending) {
+      // Earlier children can be missing from both sets, for example when they mounted
+      // before their parent was recorded. Seed from the live instance once.
+      const parent = this.registry.getComponent(parentId, appId)
+      if (!parent) return
+      const known = this.getChildren(appId).get(parentId)
+      pending = {
+        appId,
+        instances: new Set(
+          this.registry
+            .getComponentChildren(parent)
+            .map((child) => child.instance)
+            .filter((child) => !known?.has(this.registry.getComponentId(child)!)),
+        ),
+      }
+      this.pendingChildren.set(parentId, pending)
+      for (const child of pending.instances) this.pendingParents.set(child, parentId)
+    }
+    pending.instances.add(instance)
+    this.pendingParents.set(instance, parentId)
+    const patch = this.createChildCountPatch(appId, parentId)
+    return patch && this.commit(appId, [patch])
+  }
+
   touch(record: ComponentRecord): ComponentTreePatchBatch | undefined {
     const patches = this.upsert(record).filter((patch) => this.isPatchVisible(record.appId, patch))
     return this.commit(record.appId, patches)

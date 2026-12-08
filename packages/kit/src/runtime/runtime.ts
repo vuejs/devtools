@@ -153,7 +153,11 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             patches: patchBatch.patches,
           })
         }
-        if (componentId) {
+        // A component that was just added cannot have a state snapshot yet.
+        if (
+          componentId &&
+          (event.type !== 'component:add' || componentState.hasSnapshot(componentId))
+        ) {
           events.dispatch({
             type: 'components:stateInvalidated',
             time: event.time,
@@ -222,6 +226,27 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         )
         if (coalesced) performance.recordCoalesced()
         return
+      }
+
+      if (event.type === 'component:add' && event.parent) {
+        const parentId = registry.getComponentId(event.parent)
+        if (!parentId || !components.isTrackingChildrenOf(event.appId, parentId)) {
+          // Only expanded parents show new children. Elsewhere, skip reading the
+          // component and keep a collapsed parent's child count current.
+          events.dispatch(event)
+          const batch = parentId
+            ? components.addPendingChild(event.appId, parentId, event.instance)
+            : undefined
+          if (batch)
+            events.dispatch({
+              type: 'components:treePatched',
+              time: event.time,
+              appId: batch.appId,
+              version: batch.version,
+              patches: batch.patches,
+            })
+          return
+        }
       }
 
       processEvent(event)
