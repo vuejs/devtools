@@ -80,6 +80,7 @@ describe('DevtoolsRuntime', () => {
       })
     add()
     add()
+    await runtime.scheduler.flush()
     expect(patched.mock.calls.flatMap(([event]) => event.patches)).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ op: 'insert' })]),
     )
@@ -87,6 +88,7 @@ describe('DevtoolsRuntime', () => {
     child.parent = parent
     add()
     add()
+    await runtime.scheduler.flush()
     const patches = patched.mock.calls.flatMap(([event]) => event.patches)
     expect(patches).toEqual(
       expect.arrayContaining([
@@ -104,6 +106,7 @@ describe('DevtoolsRuntime', () => {
     patched.mockClear()
     add()
     add()
+    await runtime.scheduler.flush()
     expect(patched.mock.calls.flatMap(([event]) => event.patches)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ op: 'update', id: 'app:0:2', changes: { childCount: 1 } }),

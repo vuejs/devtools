@@ -94,6 +94,8 @@ describe('runtime RPC event buffer', () => {
       parent: root,
       time: 2,
     })
+    // Record branch first, so its queued insert sees childCount change afterwards.
+    await runtime.scheduler.flush()
     for (const instance of fixture.instances.slice(2)) {
       instance.parent = branch
       branch.subTree.children.push({ component: instance })

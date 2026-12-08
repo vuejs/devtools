@@ -57,6 +57,17 @@ describe.skipIf(!process.env.BENCH)('mounting a list in Chromium', () => {
         )
 
       for (const mode of MODES) await runBench(mode, 200)
+      // BENCH_PROFILE=out.cpuprofile records one expanded mount at the largest size.
+      if (process.env.BENCH_PROFILE) {
+        const session = await page.context().newCDPSession(page)
+        await session.send('Profiler.enable')
+        await session.send('Profiler.setSamplingInterval', { interval: 100 })
+        await session.send('Profiler.start')
+        await runBench('expanded', Math.max(...ROWS))
+        const { profile } = await session.send('Profiler.stop')
+        writeFileSync(process.env.BENCH_PROFILE, JSON.stringify(profile))
+        return
+      }
       const table: Array<Record<string, string | number>> = []
       for (const rows of ROWS) {
         // Alternate modes within each run so drift (GC, heap growth) hits all of them.
@@ -72,6 +83,7 @@ describe.skipIf(!process.env.BENCH)('mounting a list in Chromium', () => {
             correct: modeSamples.every((sample) => sample.correct) ? 'yes' : 'NO',
             renderMs,
             longestTaskMs: median(modeSamples.map((sample) => sample.longestTaskMs)),
+            treeReadyMs: median(modeSamples.map((sample) => sample.treeReadyMs)),
             overheadMs: round(renderMs - baselineMs),
           })
         }

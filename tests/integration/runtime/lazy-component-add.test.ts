@@ -122,12 +122,45 @@ describe('components added outside the expanded tree', () => {
     runtime!.components.expand(tree.appId, tree.list.id)
     tree.count.value = 10
     await nextTick()
+    // Children of an expanded node are recorded after the render, in scheduler slices.
+    expect(tree.nodes().some((node) => node.name === 'Row')).toBe(false)
+    await runtime!.scheduler.flush()
 
     const rows = tree.nodes().filter((node) => node.name === 'Row')
     expect(rows).toHaveLength(10)
     expect(rows.every((row) => row.childCount === 1)).toBe(true)
     // Cells sit under collapsed rows, so they are counted but not recorded.
     expect(tree.nodes().some((node) => node.name === 'Cell')).toBe(false)
+  })
+
+  it('drops a deferred add when the component unmounts before it runs', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    tree.count.value = 10
+    await nextTick()
+    tree.count.value = 4
+    await nextTick()
+    await runtime!.scheduler.flush()
+
+    expect(tree.nodes().filter((node) => node.name === 'Row')).toHaveLength(4)
+    expect(tree.node(tree.list.id)?.childCount).toBe(4)
+  })
+
+  it('counts a deferred child once when a new snapshot collapses its parent first', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    tree.count.value = 5
+    await nextTick()
+    // A reconnecting panel reloads the tree, which resets expanded nodes.
+    const snapshot = await runtime!.query({ type: 'components:treeSnapshot', appId: tree.appId })
+    let nodes: ComponentTreeNodeSnapshot[] = snapshot.nodes
+    runtime!.subscribe('components:treePatched', (event) => {
+      nodes = applyComponentTreePatches(nodes, event.patches)
+    })
+    await runtime!.scheduler.flush()
+
+    expect(nodes.some((node) => node.name === 'Row')).toBe(false)
+    expect(nodes.find((node) => node.id === tree.list.id)?.childCount).toBe(5)
   })
 
   it('records a collapsed component when update highlighting measures it', async () => {

@@ -100,6 +100,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     | ((key: string, payload: unknown, pluginId?: string) => Promise<void>)
     | undefined
   let collectionActive = options.collectionInitiallyActive ?? true
+  let addSeed = 0
   let attachedClients = 0
 
   function processEvent(event: RuntimeEvent): void {
@@ -178,6 +179,26 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     }
   }
 
+  // Only expanded parents show new children. Elsewhere, skip reading the component and
+  // keep a collapsed parent's child count current. Returns false for an expanded parent.
+  function addComponentOutsideTree(event: Extract<RuntimeEvent, { type: 'component:add' }>) {
+    const parentId = event.parent ? registry.getComponentId(event.parent) : undefined
+    if (parentId && components.isTrackingChildrenOf(event.appId, parentId)) return false
+    events.dispatch(event)
+    const batch = parentId
+      ? components.addPendingChild(event.appId, parentId, event.instance)
+      : undefined
+    if (batch)
+      events.dispatch({
+        type: 'components:treePatched',
+        time: event.time,
+        appId: batch.appId,
+        version: batch.version,
+        patches: batch.patches,
+      })
+    return true
+  }
+
   async function query<T>(request: RuntimeQuery): Promise<T> {
     const handler = queryHandlers.get(request.type)
     if (!handler) throw new Error(`Unknown runtime query: ${request.type}`)
@@ -229,24 +250,19 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
       }
 
       if (event.type === 'component:add' && event.parent) {
-        const parentId = registry.getComponentId(event.parent)
-        if (!parentId || !components.isTrackingChildrenOf(event.appId, parentId)) {
-          // Only expanded parents show new children. Elsewhere, skip reading the
-          // component and keep a collapsed parent's child count current.
-          events.dispatch(event)
-          const batch = parentId
-            ? components.addPendingChild(event.appId, parentId, event.instance)
-            : undefined
-          if (batch)
-            events.dispatch({
-              type: 'components:treePatched',
-              time: event.time,
-              appId: batch.appId,
-              version: batch.version,
-              patches: batch.patches,
-            })
-          return
+        if (!addComponentOutsideTree(event)) {
+          // Reading the component and building its patch is deferred out of Vue's
+          // render. The scheduler runs these in short slices; a list of thousands of
+          // rows under an expanded node no longer blocks the frame that mounts it.
+          scheduler.schedule(
+            `component:add:${addSeed++}`,
+            () => {
+              if (!addComponentOutsideTree(event)) processEvent(event)
+            },
+            ADD_DELAY_MS,
+          )
         }
+        return
       }
 
       processEvent(event)
@@ -353,6 +369,9 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
   registerTimelineHandlers(runtime, timelineValueHandles, timeline)
   return runtime
 }
+
+// A timer, unlike a microtask, runs after the task that rendered the components.
+const ADD_DELAY_MS = 1
 
 function isLowOverheadEvent(event: RuntimeEvent): boolean {
   return event.type === 'app:init' || event.type === 'app:unmount' || event.type === 'plugin:setup'

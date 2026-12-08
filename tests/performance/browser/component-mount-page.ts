@@ -9,10 +9,12 @@ import { createDevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime
 export type Mode = 'closed' | 'collapsed' | 'expanded'
 
 export interface Sample {
-  /** The task that runs `count.value = rows` and Vue's flush, including DevTools hooks. */
+  /** Vue's flush after `count.value = rows`, including the DevTools hooks it calls. */
   renderMs: number
-  /** The longest task in the 300ms after the change (long tasks are 50ms or more). */
+  /** The longest task from the change until 300ms after the tree is ready (0 below 50ms). */
   longestTaskMs: number
+  /** Time from the change until the panel has the whole tree. */
+  treeReadyMs: number
   /** Whether the panel ended with the right tree. */
   correct: boolean
 }
@@ -107,9 +109,11 @@ async function run(mode: Mode, rows: number): Promise<Sample> {
   const started = performance.now()
   count.value = rows
   await nextTick()
-  // A zero-delay timeout runs after the current task, which holds Vue's whole flush.
-  await sleep(0)
+  // nextTick resolves right after Vue's flush, in the same task. Work deferred out of
+  // the render shows up in longestTaskMs and treeReadyMs instead.
   const renderMs = performance.now() - started
+  while (!verify() && performance.now() - started < 5_000) await sleep(2)
+  const treeReadyMs = performance.now() - started
   await sleep(300)
   observer.disconnect()
 
@@ -118,7 +122,7 @@ async function run(mode: Mode, rows: number): Promise<Sample> {
   dispose()
   setDevtoolsHook(undefined!, {})
   el.remove()
-  return { renderMs, longestTaskMs: Math.max(renderMs, longestTaskMs), correct }
+  return { renderMs, longestTaskMs, treeReadyMs, correct }
 }
 
 ;(globalThis as { runMountBench?: typeof run }).runMountBench = run

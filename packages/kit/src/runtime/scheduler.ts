@@ -43,7 +43,7 @@ export function createRuntimeScheduler(): RuntimeScheduler {
             results.push(Promise.resolve({ error }))
           }
           if (performance.now() - started >= 4) {
-            await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            await yieldToMain()
             started = performance.now()
           }
         }
@@ -77,4 +77,12 @@ export function createRuntimeScheduler(): RuntimeScheduler {
       pending = false
     },
   }
+}
+
+// Nested zero-delay timers are clamped to 4ms, which would leave half of a sliced batch
+// idle. `scheduler.yield()` still lets input and rendering run first.
+function yieldToMain(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler
+  if (typeof scheduler?.yield === 'function') return scheduler.yield()
+  return new Promise<void>((resolve) => setTimeout(resolve, 0))
 }
