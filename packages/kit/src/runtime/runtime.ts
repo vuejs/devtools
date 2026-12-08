@@ -103,7 +103,9 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
   let addSeed = 0
   let attachedClients = 0
 
-  function processEvent(event: RuntimeEvent): void {
+  // `dispatchRaw` is false when the raw hook event was already dispatched, as for
+  // deferred adds, so subscribers see each add once and before its remove.
+  function processEvent(event: RuntimeEvent, dispatchRaw = true): void {
     const result = registry.apply(event)
     const componentId = result && 'appId' in result ? result.id : undefined
     const patchBatch =
@@ -115,7 +117,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
           ? components.apply(event, result && 'appId' in result ? result : undefined)
           : undefined
 
-    events.dispatch(event)
+    if (dispatchRaw) events.dispatch(event)
 
     switch (event.type) {
       case 'app:init':
@@ -183,10 +185,13 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
 
   // Only expanded parents show new children. Elsewhere, skip reading the component and
   // keep a collapsed parent's child count current. Returns false for an expanded parent.
-  function addComponentOutsideTree(event: Extract<RuntimeEvent, { type: 'component:add' }>) {
+  function addComponentOutsideTree(
+    event: Extract<RuntimeEvent, { type: 'component:add' }>,
+    dispatchRaw = true,
+  ) {
     const parentId = event.parent ? registry.getComponentId(event.parent) : undefined
     if (parentId && components.isTrackingChildrenOf(event.appId, parentId)) return false
-    events.dispatch(event)
+    if (dispatchRaw) events.dispatch(event)
     const batch = parentId
       ? components.addPendingChild(event.appId, parentId, event.instance)
       : undefined
@@ -253,13 +258,14 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
 
       if (event.type === 'component:add' && event.parent) {
         if (!addComponentOutsideTree(event)) {
+          events.dispatch(event)
           // Reading the component and building its patch is deferred out of Vue's
           // render. The scheduler runs these in short slices; a list of thousands of
           // rows under an expanded node no longer blocks the frame that mounts it.
           scheduler.schedule(
             `component:add:${addSeed++}`,
             () => {
-              if (!addComponentOutsideTree(event)) processEvent(event)
+              if (!addComponentOutsideTree(event, false)) processEvent(event, false)
             },
             ADD_DELAY_MS,
           )

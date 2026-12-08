@@ -380,12 +380,17 @@ export class RuntimeRegistry {
   /**
    * Lists the app's mounted component instances by walking the live tree, without
    * recording them. Components outside the expanded DevTools tree have no record.
+   * Besides the root, the walk starts from recorded components without a parent, such
+   * as ones mounted with `render(vnode, el)` in the app's context (modals, toasts).
    */
   listComponentInstances(appId: AppId): InstanceRef[] {
-    const root = this.apps.get(appId)?.rootInstance
-    if (!root) return []
+    const app = this.apps.get(appId)
+    if (!app) return []
+    const roots: InstanceRef[] = app.rootInstance ? [app.rootInstance] : []
+    for (const record of app.components.values())
+      if (!record.parentId && record.instance !== app.rootInstance) roots.push(record.instance)
     const seen = new Set<InstanceRef>()
-    const stack: InstanceRef[] = [root]
+    const stack = roots.reverse()
     const instances: InstanceRef[] = []
     while (stack.length) {
       const instance = stack.pop()!
@@ -599,7 +604,8 @@ export class RuntimeRegistry {
       name: record.name,
       version: record.version,
       vapor: record.vapor,
-      componentCount: record.components.size,
+      // Counted from the live tree: components outside the expanded tree have no record.
+      componentCount: this.listComponentInstances(record.id).length,
     }
   }
 

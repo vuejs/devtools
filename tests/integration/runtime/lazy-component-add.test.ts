@@ -11,6 +11,7 @@ import {
   h,
   nextTick,
   ref,
+  render,
   setDevtoolsHook,
   type ComponentInternalInstance,
 } from 'vue'
@@ -221,6 +222,56 @@ describe('components added outside the expanded tree', () => {
     expect(names.filter((name) => name === 'Cell')).toHaveLength(5)
     for (const cell of tree.cells) expect(instances).toContain(cell)
     plugins.dispose()
+  })
+
+  it('counts every mounted component in the app snapshot', async () => {
+    const tree = await mountList()
+    tree.count.value = 5
+    await nextTick()
+    const { apps } = await runtime!.query({ type: 'apps:snapshot' })
+    // Root, Main, List, then five Rows that each hold a Cell.
+    expect(apps[0]!.componentCount).toBe(13)
+  })
+
+  it('lists components mounted outside the root tree in the app context', async () => {
+    const tree = await mountList()
+    const Modal = defineComponent({ name: 'Modal', render: () => h('dialog') })
+    const vnode = h(Modal)
+    vnode.appContext = app!._context
+    const container = document.createElement('div')
+    document.body.append(container)
+    render(vnode, container)
+    await nextTick()
+
+    const plugins = createPluginController(runtime!)
+    let names: Array<string | undefined> = []
+    await plugins.register({ id: 'test:detached', label: 'Detached', app }, async (api) => {
+      const instances = await api.getComponentInstances(app!)
+      names = instances.map((instance) => (instance as { type: { name?: string } }).type.name)
+    })
+    await plugins.activate()
+    await vi.waitFor(() => expect(names).toContain('Modal'))
+    const { apps } = await runtime!.query({ type: 'apps:snapshot' })
+    expect(apps.find((entry: { id: string }) => entry.id === tree.appId)?.componentCount).toBe(4)
+    render(null, container)
+    plugins.dispose()
+  })
+
+  it('dispatches a deferred add to subscribers before its remove', async () => {
+    const tree = await mountList()
+    runtime!.components.expand(tree.appId, tree.list.id)
+    const order: string[] = []
+    runtime!.subscribe('component:add', () => order.push('add'))
+    runtime!.subscribe('component:remove', () => order.push('remove'))
+    tree.count.value = 1
+    await nextTick()
+    tree.count.value = 0
+    await nextTick()
+    await runtime!.scheduler.flush()
+
+    // Row and Cell each mount and unmount once.
+    expect(order.filter((type) => type === 'add')).toHaveLength(2)
+    expect(order.indexOf('remove')).toBeGreaterThan(order.lastIndexOf('add'))
   })
 
   it('resolves names of unrecorded instances that plugins pass in', async () => {
