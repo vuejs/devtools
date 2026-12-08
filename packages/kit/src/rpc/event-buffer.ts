@@ -291,8 +291,6 @@ function getCoalescingKey(event: DevtoolsRpcEvent): string | undefined {
       return `tree:${event.appId}`
     case 'components:stateInvalidated':
       return `state:${event.appId}:${event.componentId}`
-    case 'components:changed':
-      return `component:${event.appId}:${event.componentId ?? 'unknown'}`
     case 'inspectors:treeInvalidated':
       return `inspector-tree:${event.appId ?? 'all'}:${event.inspectorId}`
     case 'inspectors:stateInvalidated':
@@ -307,9 +305,20 @@ function mergeRuntimeEvents(previous: DevtoolsRpcEvent, next: DevtoolsRpcEvent):
   // Structural operations depend on earlier patches: an update cannot replace
   // its insert, and a reinsert must still remove the previous subtree first.
   // Appending in place keeps a burst of N tree events linear.
-  previous.patches ??= []
-  for (const patch of next.patches ?? []) previous.patches.push(patch)
-  return { ...next, patches: previous.patches }
+  // Adjacent updates of one node merge into one: a burst of adds or removes under a
+  // parent otherwise sends one childCount update per child.
+  const patches = (previous.patches ??= [])
+  for (const patch of next.patches ?? []) {
+    const last = patches.at(-1)
+    if (patch.op === 'update' && last?.op === 'update' && last.id === patch.id)
+      patches[patches.length - 1] = {
+        op: 'update',
+        id: patch.id,
+        changes: { ...last.changes, ...patch.changes },
+      }
+    else patches.push(patch)
+  }
+  return { ...next, patches }
 }
 
 export function measureRuntimeMessageBytes(value: unknown): number {

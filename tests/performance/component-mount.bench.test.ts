@@ -5,13 +5,15 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { build } from 'vite'
 import { describe, it } from 'vitest'
-import type { Mode, Sample } from './browser/component-mount-page'
+import type { Mode, Phase, Sample } from './browser/component-mount-page'
 
 // Mounts a real Vue list in headless Chromium and measures what DevTools adds to the
 // render while a panel is connected. Each row is a component with one nested component, so N rows mount 2N
 // components. Opt in with BENCH=1; BENCH_ROWS, BENCH_RUNS and BENCH_OUT adjust it.
 const ROWS = (process.env.BENCH_ROWS ?? '1000,5000,10000').split(',').map(Number)
 const RUNS = Number(process.env.BENCH_RUNS ?? 5)
+// BENCH_PHASE=remove measures clearing the mounted list instead of mounting it.
+const PHASE = (process.env.BENCH_PHASE ?? 'mount') as Phase
 // Without an installed hook, Vue's development build buffers every hook event for a
 // later replay, so a page with the hook installed and no panel is the baseline.
 const MODES: Mode[] = ['closed', 'collapsed', 'expanded']
@@ -47,13 +49,13 @@ describe.skipIf(!process.env.BENCH)('mounting a list in Chromium', () => {
       await page.addScriptTag({ content: script })
       const runBench = (mode: Mode, rows: number) =>
         page.evaluate(
-          ([mode, rows]) =>
+          ([mode, rows, phase]) =>
             (
               globalThis as unknown as {
-                runMountBench(mode: string, rows: number): Promise<Sample>
+                runMountBench(mode: string, rows: number, phase: string): Promise<Sample>
               }
-            ).runMountBench(mode, rows),
-          [mode, rows] as const,
+            ).runMountBench(mode, rows, phase),
+          [mode, rows, PHASE] as const,
         )
 
       for (const mode of MODES) await runBench(mode, 200)
@@ -63,7 +65,7 @@ describe.skipIf(!process.env.BENCH)('mounting a list in Chromium', () => {
         await session.send('Profiler.enable')
         await session.send('Profiler.setSamplingInterval', { interval: 100 })
         await session.send('Profiler.start')
-        await runBench('expanded', Math.max(...ROWS))
+        await runBench((process.env.BENCH_PROFILE_MODE as Mode) ?? 'expanded', Math.max(...ROWS))
         const { profile } = await session.send('Profiler.stop')
         writeFileSync(process.env.BENCH_PROFILE, JSON.stringify(profile))
         return
@@ -79,7 +81,7 @@ describe.skipIf(!process.env.BENCH)('mounting a list in Chromium', () => {
           const modeSamples = samples.get(mode)!
           const renderMs = median(modeSamples.map((sample) => sample.renderMs))
           table.push({
-            scenario: `${rows * 2} components, ${mode}`,
+            scenario: `${PHASE} ${rows * 2} components, ${mode}`,
             correct: modeSamples.every((sample) => sample.correct) ? 'yes' : 'NO',
             renderMs,
             longestTaskMs: median(modeSamples.map((sample) => sample.longestTaskMs)),

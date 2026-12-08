@@ -154,10 +154,11 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             patches: patchBatch.patches,
           })
         }
-        // A component that was just added cannot have a state snapshot yet.
+        // Only a component whose state a client read can have a stale snapshot. That
+        // always holds for updates, which are dispatched only for those or visible nodes.
         if (
           componentId &&
-          (event.type !== 'component:add' || componentState.hasSnapshot(componentId))
+          (event.type === 'component:update' || componentState.hasSnapshot(componentId))
         ) {
           events.dispatch({
             type: 'components:stateInvalidated',
@@ -168,13 +169,14 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
           })
         }
-        events.dispatch({
-          type: 'components:changed',
-          time: event.time,
-          appId: event.appId,
-          componentId,
-          reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
-        })
+        if (componentId)
+          events.dispatch({
+            type: 'components:changed',
+            time: event.time,
+            appId: event.appId,
+            componentId,
+            reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
+          })
         break
     }
   }
@@ -262,6 +264,18 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             ADD_DELAY_MS,
           )
         }
+        return
+      }
+
+      // A component that was never recorded or counted has nothing to remove.
+      if (
+        event.type === 'component:remove' &&
+        !event.instanceId &&
+        event.instance &&
+        !registry.getComponentId(event.instance) &&
+        !components.isPendingChild(event.instance)
+      ) {
+        events.dispatch(event)
         return
       }
 

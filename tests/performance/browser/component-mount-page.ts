@@ -7,9 +7,11 @@ import { createDevtoolsRpcServer } from '../../../packages/kit/src/rpc/server'
 import { createDevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
 
 export type Mode = 'closed' | 'collapsed' | 'expanded'
+/** `mount` adds the rows; `remove` mounts them first and measures removing all of them. */
+export type Phase = 'mount' | 'remove'
 
 export interface Sample {
-  /** Vue's flush after `count.value = rows`, including the DevTools hooks it calls. */
+  /** Vue's flush after the change, including the DevTools hooks it calls. */
   renderMs: number
   /** The longest task from the change until 300ms after the tree is ready (0 below 50ms). */
   longestTaskMs: number
@@ -36,7 +38,7 @@ const Row = defineComponent({
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function run(mode: Mode, rows: number): Promise<Sample> {
+async function run(mode: Mode, rows: number, phase: Phase = 'mount'): Promise<Sample> {
   const count = ref(0)
   const List = defineComponent({
     name: 'List',
@@ -78,17 +80,19 @@ async function run(mode: Mode, rows: number): Promise<Sample> {
       const list = snapshot.nodes.find((node) => node.name === 'List')
       if (!list) throw new Error('List is not in the initial tree')
       if (mode === 'expanded') runtime.components.expand('app:0', list.id)
-      let rowInserts = 0
+      const rowIds = new Set<string>()
       let listChildCount = list.childCount ?? 0
       client.onEvent((event) => {
         if (event.type !== 'components:treePatched') return
         for (const patch of event.patches ?? []) {
-          if (patch.op === 'insert' && patch.node.name === 'Row') rowInserts++
+          if (patch.op === 'insert' && patch.node.name === 'Row') rowIds.add(patch.node.id)
+          if (patch.op === 'remove') rowIds.delete(patch.id)
           if (patch.op === 'update' && patch.id === list.id && patch.changes.childCount != null)
             listChildCount = patch.changes.childCount
         }
       })
-      verify = () => (mode === 'expanded' ? rowInserts === rows : listChildCount === rows)
+      verify = () =>
+        listChildCount === count.value && (mode !== 'expanded' || rowIds.size === count.value)
       dispose = () => {
         client.dispose()
         handle.dispose()
@@ -100,6 +104,14 @@ async function run(mode: Mode, rows: number): Promise<Sample> {
     }
   }
   await sleep(50)
+  const target = phase === 'mount' ? rows : 0
+  if (phase === 'remove') {
+    count.value = rows
+    await nextTick()
+    const mounted = performance.now()
+    while (!verify() && performance.now() - mounted < 5_000) await sleep(2)
+    await sleep(300)
+  }
 
   let longestTaskMs = 0
   const observer = new PerformanceObserver((list) => {
@@ -107,7 +119,7 @@ async function run(mode: Mode, rows: number): Promise<Sample> {
   })
   observer.observe({ type: 'longtask', buffered: false })
   const started = performance.now()
-  count.value = rows
+  count.value = target
   await nextTick()
   // nextTick resolves right after Vue's flush, in the same task. Work deferred out of
   // the render shows up in longestTaskMs and treeReadyMs instead.
