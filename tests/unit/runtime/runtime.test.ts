@@ -32,7 +32,8 @@ describe('DevtoolsRuntime', () => {
       type: 'components:treeSnapshot',
     })
 
-    expect(apps.apps).toEqual([expect.objectContaining({ componentCount: 1, name: 'Fixture App' })])
+    // The count covers every mounted component, recorded or not.
+    expect(apps.apps).toEqual([expect.objectContaining({ componentCount: 6, name: 'Fixture App' })])
     expect(components.nodes).toHaveLength(6)
     expect(components.nodes[0]?.name).toBe('FixtureRoot')
   })
