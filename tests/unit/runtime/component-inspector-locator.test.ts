@@ -80,6 +80,43 @@ describe('component inspector page locator', () => {
     expect(received).toEqual(['pointerdown'])
   })
 
+  it('keeps press and release paired when a drag crosses a component', async () => {
+    runtime = createDevtoolsRuntime()
+    const { child } = mountStoppedParentTree(runtime)
+    const outside = document.createElement('div')
+    document.body.append(outside)
+    const received: string[] = []
+    const listeners = new AbortController()
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+      document.addEventListener(type, () => received.push(type), { signal: listeners.signal })
+    const drag = (from: Element, to: Element) => {
+      from.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
+      from.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      to.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }))
+      to.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }))
+    }
+    const inspection = inspectComponentInPage(runtime)
+
+    drag(outside, child)
+    expect(received).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+
+    received.length = 0
+    drag(child, outside)
+    expect(received).toEqual([])
+
+    const pointer = (type: string, pointerId: number, target: Element) =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId }))
+    pointer('pointerdown', 1, child)
+    pointer('pointerdown', 2, outside)
+    pointer('pointerup', 1, outside)
+    pointer('pointerup', 2, child)
+    expect(received).toEqual(['pointerdown', 'pointerup'])
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await expect(inspection).resolves.toBeUndefined()
+    listeners.abort()
+  })
+
   it('registers an unloaded child and returns its path without loading siblings', async () => {
     runtime = createDevtoolsRuntime({ budget: { components: { maxInitialDepth: 0 } } })
     const { child, childInstance } = mountStoppedParentTree(runtime, false)
