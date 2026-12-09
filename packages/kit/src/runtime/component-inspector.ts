@@ -91,8 +91,19 @@ export function inspectComponentInPage(
     }
 
     // Menus open and focus moves on press; swallow press and release like the click.
+    // A release is swallowed only when its press was, so the page never gets half a pair.
+    // Pointer pairs are matched by pointerId; mouse events come one pair at a time.
+    const swallowedPresses = new Set<number | 'mouse'>()
+
     function onPress(event: MouseEvent) {
-      if (!findComponentRecord(runtime, vaporNodes, event)) return
+      const key = event.type.startsWith('pointer') ? (event as PointerEvent).pointerId : 'mouse'
+      const isPress = event.type.endsWith('down')
+      const swallow = isPress
+        ? Boolean(findComponentRecord(runtime, vaporNodes, event))
+        : swallowedPresses.has(key)
+      if (isPress && swallow) swallowedPresses.add(key)
+      else swallowedPresses.delete(key)
+      if (!swallow) return
 
       event.preventDefault()
       event.stopPropagation()
