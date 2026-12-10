@@ -122,6 +122,58 @@ describe('runtime RPC event buffer', () => {
     expect((first as { patches: unknown[] }).patches).toHaveLength(1)
   })
 
+  it('merges adjacent updates of one node and keeps the rest in order', async () => {
+    const wire: DevtoolsRpcEvent[] = []
+    const buffer = createRuntimeEventBuffer({
+      budget: resolveRuntimeBudget(),
+      emit: eventsOf((event) => wire.push(event)),
+      performance: createRuntimePerformanceMonitor(true),
+      setBackpressurePaused: vi.fn(),
+    })
+    const update = (id: string, changes: object, time: number): RuntimeDomainEvent => ({
+      type: 'components:treePatched',
+      appId: 'app:0',
+      time,
+      version: time,
+      patches: [{ op: 'update', id, changes }],
+    })
+    const first = update('list', { childCount: 3 }, 1)
+    buffer.enqueue(first)
+    buffer.enqueue(update('list', { childCount: 2 }, 2))
+    buffer.enqueue(update('list', { name: 'Renamed' }, 3))
+    buffer.enqueue(update('other', { childCount: 1 }, 4))
+    buffer.enqueue(update('list', { childCount: 1 }, 5))
+    await buffer.flush()
+
+    expect(wire[0]!.patches).toEqual([
+      { op: 'update', id: 'list', changes: { childCount: 2, name: 'Renamed' } },
+      { op: 'update', id: 'other', changes: { childCount: 1 } },
+      { op: 'update', id: 'list', changes: { childCount: 1 } },
+    ])
+    expect((first as { patches: unknown[] }).patches).toEqual([
+      { op: 'update', id: 'list', changes: { childCount: 3 } },
+    ])
+  })
+
+  it('keeps component change notices inside the page', async () => {
+    const emit = vi.fn(async (_batch: string) => {})
+    const buffer = createRuntimeEventBuffer({
+      budget: resolveRuntimeBudget(),
+      emit,
+      performance: createRuntimePerformanceMonitor(true),
+      setBackpressurePaused: vi.fn(),
+    })
+    buffer.enqueue({
+      type: 'components:changed',
+      appId: 'app:0',
+      componentId: 'app:0:1',
+      reason: 'update',
+      time: 1,
+    })
+    await buffer.flush()
+    expect(emit).not.toHaveBeenCalled()
+  })
+
   it('splits a tree batch over maxMessageBytes between patches, in order', async () => {
     const maxMessageBytes = 2_048
     const batches: string[] = []
