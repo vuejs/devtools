@@ -414,6 +414,50 @@ export class ComponentTreeStore {
     return this.visibleNodesByApp.get(appId)?.has(componentId) === true
   }
 
+  /** Whether a component added under this parent is inserted into the tree right away. */
+  isTrackingChildrenOf(appId: AppId, parentId: ComponentId): boolean {
+    return (
+      this.budget.autoTrack &&
+      this.isVisible(appId, parentId) &&
+      this.getExpandedNodes(appId).has(parentId)
+    )
+  }
+
+  /**
+   * Counts a child added under a visible, collapsed parent without reading its metadata.
+   * The child is read from the live instance when the parent expands.
+   */
+  addPendingChild(
+    appId: AppId,
+    parentId: ComponentId,
+    instance: InstanceRef,
+  ): ComponentTreePatchBatch | undefined {
+    if (!this.isVisible(appId, parentId)) return
+    let pending = this.pendingChildren.get(parentId)
+    if (!pending) {
+      // Earlier children can be missing from both sets, for example when they mounted
+      // before their parent was recorded. Seed from the live instance once.
+      const parent = this.registry.getComponent(parentId, appId)
+      if (!parent) return
+      const known = this.getChildren(appId).get(parentId)
+      pending = {
+        appId,
+        instances: new Set(
+          this.registry
+            .getComponentChildren(parent)
+            .map((child) => child.instance)
+            .filter((child) => !known?.has(this.registry.getComponentId(child)!)),
+        ),
+      }
+      this.pendingChildren.set(parentId, pending)
+      for (const child of pending.instances) this.pendingParents.set(child, parentId)
+    }
+    pending.instances.add(instance)
+    this.pendingParents.set(instance, parentId)
+    const patch = this.createChildCountPatch(appId, parentId)
+    return patch && this.commit(appId, [patch])
+  }
+
   touch(record: ComponentRecord): ComponentTreePatchBatch | undefined {
     const patches = this.upsert(record).filter((patch) => this.isPatchVisible(record.appId, patch))
     return this.commit(record.appId, patches)
@@ -449,9 +493,17 @@ export class ComponentTreeStore {
     const cache = new ComponentDomOrderCache()
     for (const id of ids) {
       const child = this.registry.getComponent(id, parent.appId)
-      if (!child) continue
+      const node = nodes.get(id)
+      if (!child || !node) continue
       this.registry.refreshDomOrder(child, cache)
-      patches.push(...this.upsert(child, false))
+      // A parent's render only moves its children. Their other fields change through
+      // their own events, so compare position only instead of rebuilding each snapshot.
+      const changes: Partial<ComponentSnapshot> = {}
+      if (!isEqualNumberLists(node.domOrder, child.domOrder)) changes.domOrder = child.domOrder
+      if (node.renderKey !== child.renderKey) changes.renderKey = child.renderKey
+      if (!Object.keys(changes).length) continue
+      nodes.set(id, { ...node, ...changes })
+      patches.push({ op: 'update', id, changes })
     }
     const after = sort()
     if (after.some((id, index) => id !== before[index])) {

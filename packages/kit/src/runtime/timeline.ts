@@ -151,10 +151,8 @@ export function createRuntimeTimeline(
     runtime.subscribe('component:emit', (event) => {
       if (!shouldRecord(state, 'component-event')) return
 
-      const component = runtime.registry.getComponentId(event.instance)
-      const componentRecord = component
-        ? runtime.registry.getComponent(component, event.appId)
-        : undefined
+      const ensured = runtime.registry.ensureComponentFromInstance(event.instance)
+      const componentRecord = ensured?.appId === event.appId ? ensured : undefined
       const componentName = componentRecord?.name ?? readComponentName(event.instance)
 
       dispatchTimelineEvent(runtime, handles, state, {

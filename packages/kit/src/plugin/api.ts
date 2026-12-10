@@ -299,7 +299,7 @@ export function createPluginApiAdapter(
     },
     async getComponentInstances(app) {
       const record = runtime.registry.getAppByRef(app)
-      return record ? [...record.components.values()].map((component) => component.instance) : []
+      return record ? runtime.registry.listComponentInstances(record.id) : []
     },
     async getComponentBounds(instance) {
       return await requests.query({ type: 'components:getBounds', payload: { instance } })

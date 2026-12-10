@@ -162,7 +162,8 @@ function mountStoppedParentTree(runtime: DevtoolsRuntime, registerChild = true) 
   return {
     child: childEl,
     childInstance: child,
-    childId: runtime.registry.getComponentId(child)!,
+    // A child added under an unloaded parent gets its record when it is picked.
+    childId: 'app:0:1',
     parent: parentEl,
   }
 }
