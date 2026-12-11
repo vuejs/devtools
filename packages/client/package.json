@@ -1,6 +1,6 @@
 {
   "name": "@vue/devtools-client",
-  "version": "9.0.0-rc.5",
+  "version": "9.0.0-rc.6",
   "private": true,
   "description": "Client interface for Vue DevTools",
   "license": "MIT",
