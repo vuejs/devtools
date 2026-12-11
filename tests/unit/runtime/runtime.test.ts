@@ -32,7 +32,8 @@ describe('DevtoolsRuntime', () => {
       type: 'components:treeSnapshot',
     })
 
-    expect(apps.apps).toEqual([expect.objectContaining({ componentCount: 1, name: 'Fixture App' })])
+    // The count covers every mounted component, recorded or not.
+    expect(apps.apps).toEqual([expect.objectContaining({ componentCount: 6, name: 'Fixture App' })])
     expect(components.nodes).toHaveLength(6)
     expect(components.nodes[0]?.name).toBe('FixtureRoot')
   })
@@ -80,6 +81,7 @@ describe('DevtoolsRuntime', () => {
       })
     add()
     add()
+    await runtime.scheduler.flush()
     expect(patched.mock.calls.flatMap(([event]) => event.patches)).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ op: 'insert' })]),
     )
@@ -87,6 +89,7 @@ describe('DevtoolsRuntime', () => {
     child.parent = parent
     add()
     add()
+    await runtime.scheduler.flush()
     const patches = patched.mock.calls.flatMap(([event]) => event.patches)
     expect(patches).toEqual(
       expect.arrayContaining([
@@ -104,6 +107,7 @@ describe('DevtoolsRuntime', () => {
     patched.mockClear()
     add()
     add()
+    await runtime.scheduler.flush()
     expect(patched.mock.calls.flatMap(([event]) => event.patches)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ op: 'update', id: 'app:0:2', changes: { childCount: 1 } }),
@@ -264,6 +268,12 @@ describe('DevtoolsRuntime', () => {
         time: 1,
       })
     await runtime.query({ type: 'components:treeSnapshot', appId: 'app:0' })
+    // A component below the loaded tree is reached through search, which records it.
+    await runtime.query({
+      type: 'components:search',
+      appId: 'app:0',
+      payload: { filter: 'FixtureComponent3' },
+    })
     await runtime.query({
       type: 'components:stateSnapshot',
       appId: 'app:0',

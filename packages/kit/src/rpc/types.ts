@@ -8,7 +8,7 @@ import type {
 } from '../runtime'
 import type { EncodedValue } from '../codec'
 import type { ComponentTreePatch } from '../protocol'
-import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENT, DEVTOOLS_RPC_QUERY } from './constants'
+import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS, DEVTOOLS_RPC_QUERY } from './constants'
 
 export type DevtoolsRpcChannelKind = 'iframe' | 'extension'
 
@@ -45,12 +45,18 @@ export type DevtoolsRpcServerFunctions = {
 }
 
 export type DevtoolsRpcClientFunctions = {
-  [DEVTOOLS_RPC_EVENT]: (event: DevtoolsRpcEvent) => void
+  [DEVTOOLS_RPC_EVENTS]: (batch: string) => void
 }
 
 export interface DevtoolsInPageProtocol {
   functions: { pageScript: DevtoolsRpcServerFunctions }
   events: { panel: DevtoolsRpcClientFunctions }
+}
+
+export function parseDevtoolsRpcEventBatch(batch: unknown): DevtoolsRpcEvent[] {
+  if (typeof batch !== 'string') return []
+  const events: unknown = JSON.parse(batch)
+  return Array.isArray(events) ? (events as DevtoolsRpcEvent[]) : []
 }
 
 export function toDevtoolsRpcEvent(event: RuntimeDomainEvent): DevtoolsRpcEvent | undefined {
@@ -65,6 +71,8 @@ export function toDevtoolsRpcEvent(event: RuntimeDomainEvent): DevtoolsRpcEvent 
     case 'component:emit':
     case 'perf:start':
     case 'perf:end':
+    // No client reads it; tree patches and state invalidation carry the changes.
+    case 'components:changed':
       return
   }
 

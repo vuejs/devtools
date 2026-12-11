@@ -4,6 +4,7 @@ import type {
   DevtoolsExtensionFrameDescriptor,
   DevtoolsExtensionFramesChangedMessage,
   DevtoolsExtensionFrameActivatedMessage,
+  DevtoolsExtensionFrameRuntimeMessage,
 } from '@vue/devtools-kit/client'
 import {
   DEVTOOLS_EXTENSION_FRAME_CONTROL_SOURCE,
@@ -77,7 +78,14 @@ export function createTabPortRouter(options: CreateTabPortRouterOptions): TabPor
     }
 
     const frameId = port.sender?.frameId ?? MAIN_FRAME_ID
-    const ports = getTabPorts(tabId)
+    // Bridges are injected for an open panel. One that arrives after it closed must not
+    // leave its frame connected.
+    const ports = tabPorts.get(tabId)
+    if (!ports?.panel) {
+      port.disconnect()
+      return
+    }
+
     const frame: DevtoolsExtensionFrameDescriptor = {
       frameId,
       documentId: port.sender?.documentId,
@@ -158,6 +166,10 @@ export function createTabPortRouter(options: CreateTabPortRouterOptions): TabPor
       ports.stopPanelControl?.()
       ports.panel = undefined
       ports.requestedFrameId = undefined
+      // Page runtimes collect while their port is open. Reopening the panel injects the
+      // bridge into every frame again.
+      for (const page of ports.pages.values()) page.port.disconnect()
+      ports.pages.clear()
       cleanupTabIfEmpty(tabId)
     })
 
@@ -188,6 +200,7 @@ export function createTabPortRouter(options: CreateTabPortRouterOptions): TabPor
 
     deactivateFrame(ports)
     ports.activeFrameId = frameId
+    postRuntimeMessage(page.port, 'frames:attachRuntime')
 
     const forwardToPage = (message: unknown) => {
       if (isDevtoolsExtensionFrameControlMessage(message)) return
@@ -216,6 +229,8 @@ export function createTabPortRouter(options: CreateTabPortRouterOptions): TabPor
 
   function deactivateFrame(ports: TabDevtoolsPorts): void {
     ports.stopForwarding?.()
+    const page = ports.activeFrameId == null ? undefined : ports.pages.get(ports.activeFrameId)
+    if (page) postRuntimeMessage(page.port, 'frames:detachRuntime')
     ports.activeFrameId = undefined
   }
 
@@ -252,6 +267,17 @@ export function createTabPortRouter(options: CreateTabPortRouterOptions): TabPor
       return !!tabPorts.get(tabId)?.pages.has(frameId)
     },
   }
+}
+
+function postRuntimeMessage(
+  port: ChromeRuntimePort,
+  type: DevtoolsExtensionFrameRuntimeMessage['type'],
+): void {
+  const message: DevtoolsExtensionFrameRuntimeMessage = {
+    source: DEVTOOLS_EXTENSION_FRAME_CONTROL_SOURCE,
+    type,
+  }
+  safePostMessage(port, message)
 }
 
 function safePostMessage(port: ChromeRuntimePort | undefined, message: unknown): void {

@@ -1,6 +1,6 @@
 import type { ComponentTreePatchBatch } from './components'
 import type { ComponentRecord } from './registry'
-import type { AppId, ComponentId, RuntimeEvent } from './types'
+import type { RuntimeEvent } from './types'
 import { getComponentRecordBounds, isComponentInspectionActive } from './component-inspector'
 import { isVaporUpdateMeasure } from './vapor'
 
@@ -13,8 +13,7 @@ interface UpdateHighlightRuntime {
     touch(record: ComponentRecord): ComponentTreePatchBatch | undefined
   }
   registry: {
-    getComponentId(instance: object): ComponentId | undefined
-    getComponent(componentId: ComponentId, appId?: AppId): ComponentRecord | undefined
+    ensureComponentFromInstance(instance: object): ComponentRecord | undefined
   }
   scheduler: {
     schedule(key: string, work: () => void, delay?: number): boolean
@@ -40,7 +39,8 @@ export function createComponentUpdateHighlight(
   runtime: UpdateHighlightRuntime,
 ): ComponentUpdateHighlight {
   let enabled = false
-  const pendingStarts = new Map<string, number>()
+  // Keyed by instance: components in collapsed subtrees have no ID until they update.
+  let pendingStarts = new WeakMap<object, Map<string, number>>()
   const pendingFlashes: ComponentRecord[] = []
   const hideTimers = new Set<ReturnType<typeof setTimeout>>()
   let flushScheduled = false
@@ -48,34 +48,30 @@ export function createComponentUpdateHighlight(
 
   const unsubscribeStart = runtime.subscribe('perf:start', (event) => {
     if (!enabled || disposed) return
-    pendingStarts.set(
-      getPerfKey(event.appId, runtime.registry.getComponentId(event.instance), event.phase),
-      event.timestamp,
-    )
+    let starts = pendingStarts.get(event.instance)
+    if (!starts) pendingStarts.set(event.instance, (starts = new Map()))
+    starts.set(getPerfKey(event.appId, event.phase), event.timestamp)
   })
 
   const unsubscribeEnd = runtime.subscribe('perf:end', (event) => {
     if (!enabled || disposed) return
 
-    const key = getPerfKey(
-      event.appId,
-      runtime.registry.getComponentId(event.instance),
-      event.phase,
-    )
-    const started = pendingStarts.get(key)
-    pendingStarts.delete(key)
+    const starts = pendingStarts.get(event.instance)
+    const key = getPerfKey(event.appId, event.phase)
+    const started = starts?.get(key)
+    starts?.delete(key)
     if (started == null) return
-
-    const duration = Math.max(0, event.timestamp - started)
-    const componentId = runtime.registry.getComponentId(event.instance)
-    const record = componentId ? runtime.registry.getComponent(componentId, event.appId) : undefined
-    if (!record) return
 
     // Vapor updates are measured as `renderEffect`, not `patch`.
     const update = event.phase === 'patch' || isVaporUpdateMeasure(event.instance, event.phase)
+    if (event.phase !== 'mount' && !update) return
+    const duration = Math.max(0, event.timestamp - started)
+    const record = runtime.registry.ensureComponentFromInstance(event.instance)
+    if (!record || record.appId !== event.appId) return
+
     if (event.phase === 'mount') record.lastMountMs = duration
-    else if (update) record.lastUpdateMs = duration
-    if (event.phase === 'mount' || update) scheduleDurationPatch(runtime, record)
+    else record.lastUpdateMs = duration
+    scheduleDurationPatch(runtime, record)
 
     if (update) enqueueFlash(record)
   })
@@ -88,7 +84,7 @@ export function createComponentUpdateHighlight(
       enabled = next
       runtime.components.includePerfMetrics = next
       if (!next) {
-        pendingStarts.clear()
+        pendingStarts = new WeakMap()
         clearFlash()
       }
     },
@@ -99,7 +95,7 @@ export function createComponentUpdateHighlight(
       runtime.components.includePerfMetrics = false
       unsubscribeStart()
       unsubscribeEnd()
-      pendingStarts.clear()
+      pendingStarts = new WeakMap()
       clearFlash()
     },
   }
@@ -181,8 +177,8 @@ function scheduleDurationPatch(runtime: UpdateHighlightRuntime, record: Componen
   )
 }
 
-function getPerfKey(appId: string, componentId: string | undefined, phase: string): string {
-  return `${appId}:${phase}:${componentId ?? 'unknown'}`
+function getPerfKey(appId: string, phase: string): string {
+  return `${appId}:${phase}`
 }
 
 function scheduleFrame(callback: () => void) {

@@ -79,6 +79,7 @@ const connection = createDevtoolsConnection({
     initialTimelineLayers.clear()
     invalidateRefresh()
     discardPendingTimelineEvents()
+    cancelTimelinePageSync()
     capabilities.value = { openInEditor: false }
   },
 })
@@ -109,6 +110,9 @@ const {
   isTimelineLayerEnabled,
   selectTimelineLayer,
   syncTimelineSettings,
+  setTimelinePageOpen,
+  syncTimelinePage,
+  cancelTimelinePageSync,
   formatTime,
   discardPendingTimelineEvents,
   handleTimelineEvent,
@@ -250,6 +254,7 @@ export function useDevtoolsClient() {
     selectFrame,
     selectInspectorNode,
     selectTimelineLayer,
+    setTimelinePageOpen,
     showMoreComponentStateEntries,
     storeStateEntryAsGlobal,
     isComputedStateEntry,
@@ -297,6 +302,9 @@ async function refreshData() {
   }
 
   attachRuntimeEvents(client)
+  // Every connect, reconnect, page reload and frame switch refreshes, and each may reach a
+  // runtime that does not know this client yet.
+  void syncTimelinePage(client)
   loading.value = true
   try {
     const [appSnapshot, nextCapabilities, pluginSnapshot] = await Promise.all([

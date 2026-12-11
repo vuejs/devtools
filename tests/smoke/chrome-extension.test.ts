@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium } from 'playwright'
+import { createDevtoolsExtensionPortName } from '../../packages/kit/src/rpc/channels/extension'
 import { startBrowserFixtureServers, type BrowserFixtureServers } from '../fixtures'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -136,6 +137,92 @@ describe('Chrome MV3 extension smoke test', () => {
     await page.close()
   })
 
+  it('collects only in the selected frame, and nowhere once the panel closes', async () => {
+    if (!context || !fixture || !serviceWorker) throw new Error('Smoke fixture did not start')
+
+    const page = await context.newPage()
+    await page.goto(fixture.mainUrl)
+    await waitForVueDetection(page)
+    const tabId = await serviceWorker.evaluate(async (pageUrl) => {
+      const tabs = await (
+        globalThis as typeof globalThis & {
+          chrome: {
+            tabs: { query(options: object): Promise<Array<{ id?: number; url?: string }>> }
+          }
+        }
+      ).chrome.tabs.query({})
+      return tabs.find((tab) => tab.url === pageUrl)?.id
+    }, page.url())
+    if (tabId == null) throw new Error('Unable to find fixture tab')
+
+    const collectingFrames = () =>
+      Promise.all(
+        page.frames().map((frame) =>
+          frame.evaluate(() =>
+            (
+              window as typeof window & {
+                __VUE_DEVTOOLS_EXTENSION_BACKEND__?: {
+                  kit: { runtime: { isCollectionActive(): boolean } }
+                }
+              }
+            ).__VUE_DEVTOOLS_EXTENSION_BACKEND__?.kit.runtime.isCollectionActive(),
+          ),
+        ),
+      )
+
+    // Reopening must connect again after the first close disconnected every frame.
+    for (let round = 0; round < 2; round++) {
+      const panel = await context.newPage()
+      await panel.goto(
+        `chrome-extension://${new URL(serviceWorker.url()).host}/app/popups/not-found.html`,
+      )
+      await panel.evaluate(
+        (name) => {
+          interface PanelPort {
+            onMessage: { addListener(listener: (message: PanelMessage) => void): void }
+            postMessage(message: object): void
+          }
+          interface PanelMessage {
+            type?: string
+            frames?: Array<{ frameId: number; main: boolean }>
+          }
+          const target = window as typeof window & {
+            chrome: { runtime: { connect(options: { name: string }): PanelPort } }
+            selectSubframe?: () => void
+          }
+          const port = target.chrome.runtime.connect({ name })
+          let subframeId: number | undefined
+          port.onMessage.addListener((message) => {
+            if (message.type === 'frames:changed')
+              subframeId = message.frames?.find((frame) => !frame.main)?.frameId
+          })
+          target.selectSubframe = () =>
+            port.postMessage({
+              source: 'vue-devtools:frame-control',
+              type: 'frames:select',
+              frameId: subframeId,
+            })
+        },
+        createDevtoolsExtensionPortName('panel', tabId),
+      )
+      await expect.poll(collectingFrames, { timeout: 5_000 }).toEqual([true, false])
+      await expect
+        .poll(
+          async () => {
+            await panel.evaluate(() =>
+              (window as typeof window & { selectSubframe?: () => void }).selectSubframe?.(),
+            )
+            return collectingFrames()
+          },
+          { timeout: 5_000 },
+        )
+        .toEqual([false, true])
+      await panel.close()
+      await expect.poll(collectingFrames, { timeout: 5_000 }).toEqual([false, false])
+    }
+    await page.close()
+  })
+
   // Chrome stops an idle service worker and its in-memory detection state with it.
   it('recovers subframe-only detection after the service worker restarts', async () => {
     if (!context || !fixture || !serviceWorker) throw new Error('Smoke fixture did not start')
@@ -179,8 +266,7 @@ describe('Chrome MV3 extension smoke test', () => {
             chromeApi.runtime.sendMessage(
               { source: 'vue-devtools:chrome', tabId: id, type: 'vue-devtools:detection-query' },
               (payload) => {
-                void chromeApi.runtime.lastError
-                resolve(!!payload?.vueDetected)
+                resolve(!chromeApi.runtime.lastError && !!payload?.vueDetected)
               },
             )
           }),

@@ -1,4 +1,3 @@
-import { exposeRuntimeTreeNode } from '../../rpc/event-buffer'
 import type { ValueHandleRegistry } from '../../codec'
 import type { ComponentStateSnapshotMessage, ComponentTreeSnapshotMessage } from '../../protocol'
 import {
@@ -488,7 +487,6 @@ async function applyVisitComponentTreeHooks(
     const record = runtime.registry.getComponent(node.id, node.appId)
     if (!record) continue
 
-    exposeRuntimeTreeNode(node)
     node.tags ??= []
     await runtime.callPluginHook('visitComponentTree', {
       app: runtime.registry.getApp(record.appId)?.app,
@@ -565,6 +563,8 @@ function resolveComponentRecord(
     typeof (payload as { instance?: unknown }).instance === 'object'
       ? ((payload as { instance: object }).instance as object)
       : undefined
-  const instanceId = instance ? runtime.registry.getComponentId(instance) : undefined
-  return instanceId ? runtime.registry.getComponent(instanceId, appId) : undefined
+  if (!instance) return
+  // Plugins can pass any mounted instance, including ones outside the expanded tree.
+  const record = runtime.registry.ensureComponentFromInstance(instance)
+  return record && (!appId || record.appId === appId) ? record : undefined
 }

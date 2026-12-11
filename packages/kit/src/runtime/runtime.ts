@@ -52,6 +52,8 @@ export interface DevtoolsRuntime extends RuntimeRequests {
   readonly registry: RuntimeRegistry
   readonly scheduler: RuntimeScheduler
   isCollectionActive(): boolean
+  /** Whether the Timeline, update highlighting or Vapor update detection uses this measure. */
+  isPerfEventUsed(type: 'perf:start' | 'perf:end', instance: unknown, phase: string): boolean
   setCollectionActive(active: boolean, attachedClients?: number): void
   dispatch(event: RuntimeEvent): void
   registerQuery<T>(type: string, handler: RuntimeQueryHandler<T>): () => void
@@ -98,9 +100,12 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     | ((key: string, payload: unknown, pluginId?: string) => Promise<void>)
     | undefined
   let collectionActive = options.collectionInitiallyActive ?? true
+  let addSeed = 0
   let attachedClients = 0
 
-  function processEvent(event: RuntimeEvent): void {
+  // `dispatchRaw` is false when the raw hook event was already dispatched, as for
+  // deferred adds, so subscribers see each add once and before its remove.
+  function processEvent(event: RuntimeEvent, dispatchRaw = true): void {
     const result = registry.apply(event)
     const componentId = result && 'appId' in result ? result.id : undefined
     const patchBatch =
@@ -112,7 +117,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
           ? components.apply(event, result && 'appId' in result ? result : undefined)
           : undefined
 
-    events.dispatch(event)
+    if (dispatchRaw) events.dispatch(event)
 
     switch (event.type) {
       case 'app:init':
@@ -151,7 +156,12 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             patches: patchBatch.patches,
           })
         }
-        if (componentId) {
+        // Only a component whose state a client read can have a stale snapshot. That
+        // always holds for updates, which are dispatched only for those or visible nodes.
+        if (
+          componentId &&
+          (event.type === 'component:update' || componentState.hasSnapshot(componentId))
+        ) {
           events.dispatch({
             type: 'components:stateInvalidated',
             time: event.time,
@@ -161,15 +171,39 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
           })
         }
-        events.dispatch({
-          type: 'components:changed',
-          time: event.time,
-          appId: event.appId,
-          componentId,
-          reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
-        })
+        if (componentId)
+          events.dispatch({
+            type: 'components:changed',
+            time: event.time,
+            appId: event.appId,
+            componentId,
+            reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
+          })
         break
     }
+  }
+
+  // Only expanded parents show new children. Elsewhere, skip reading the component and
+  // keep a collapsed parent's child count current. Returns false for an expanded parent.
+  function addComponentOutsideTree(
+    event: Extract<RuntimeEvent, { type: 'component:add' }>,
+    dispatchRaw = true,
+  ) {
+    const parentId = event.parent ? registry.getComponentId(event.parent) : undefined
+    if (parentId && components.isTrackingChildrenOf(event.appId, parentId)) return false
+    if (dispatchRaw) events.dispatch(event)
+    const batch = parentId
+      ? components.addPendingChild(event.appId, parentId, event.instance)
+      : undefined
+    if (batch)
+      events.dispatch({
+        type: 'components:treePatched',
+        time: event.time,
+        appId: batch.appId,
+        version: batch.version,
+        patches: batch.patches,
+      })
+    return true
   }
 
   async function query<T>(request: RuntimeQuery): Promise<T> {
@@ -222,6 +256,35 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         return
       }
 
+      if (event.type === 'component:add' && event.parent) {
+        if (!addComponentOutsideTree(event)) {
+          events.dispatch(event)
+          // Reading the component and building its patch is deferred out of Vue's
+          // render. The scheduler runs these in short slices; a list of thousands of
+          // rows under an expanded node no longer blocks the frame that mounts it.
+          scheduler.schedule(
+            `component:add:${addSeed++}`,
+            () => {
+              if (!addComponentOutsideTree(event, false)) processEvent(event, false)
+            },
+            ADD_DELAY_MS,
+          )
+        }
+        return
+      }
+
+      // A component that was never recorded or counted has nothing to remove.
+      if (
+        event.type === 'component:remove' &&
+        !event.instanceId &&
+        event.instance &&
+        !registry.getComponentId(event.instance) &&
+        !components.isPendingChild(event.instance)
+      ) {
+        events.dispatch(event)
+        return
+      }
+
       processEvent(event)
 
       if (event.type === 'perf:end' && isVaporUpdateMeasure(event.instance, event.phase)) {
@@ -238,15 +301,24 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     isCollectionActive() {
       return collectionActive
     },
+    isPerfEventUsed(type, instance, phase) {
+      return (
+        !!timeline?.isPerformanceRecorded() ||
+        !!highlight?.isEnabled() ||
+        (type === 'perf:end' && isVaporUpdateMeasure(instance, phase))
+      )
+    },
     setCollectionActive(active, clientCount = attachedClients) {
       collectionActive = active
       attachedClients = clientCount
       if (!active && clientCount === 0) {
         cancelComponentInspection()
         highlight?.clear()
+        timeline?.resetPages()
         components.resetTrackingCache()
         registry.resetComponentTracking()
         componentState.clear()
+        scheduler.clear()
         timelineValueHandles.clear()
       }
       performance.setCollectionState(active, attachedClients)
@@ -317,6 +389,9 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
   registerTimelineHandlers(runtime, timelineValueHandles, timeline)
   return runtime
 }
+
+// A timer, unlike a microtask, runs after the task that rendered the components.
+const ADD_DELAY_MS = 1
 
 function isLowOverheadEvent(event: RuntimeEvent): boolean {
   return event.type === 'app:init' || event.type === 'app:unmount' || event.type === 'plugin:setup'

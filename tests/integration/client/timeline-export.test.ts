@@ -13,6 +13,7 @@ vi.mock('../../../packages/client/src/composables/devtools-client', async () => 
     selectedAppId: ref('app:0'),
     selectedTimelineLayerId,
     selectTimelineLayer: (id: string) => (selectedTimelineLayerId.value = id),
+    setTimelinePageOpen: vi.fn(),
     isTimelineLayerEnabled: () => true,
     timeline: ref([
       { id: 1, layerId: 'performance', appId: 'app:0', label: 'Render', time: 12, groupId: 1 },
@@ -38,6 +39,7 @@ it('downloads recorded Performance events for the selected app only', async () =
   })
 
   try {
+    expect(useDevtoolsClient().setTimelinePageOpen).toHaveBeenCalledWith(true)
     await wrapper.get('button[aria-label="Export performance events as JSON"]').trigger('click')
 
     const blob = createUrl.mock.calls[0]?.[0] as Blob
@@ -58,4 +60,5 @@ it('downloads recorded Performance events for the selected app only', async () =
   } finally {
     wrapper.unmount()
   }
+  expect(useDevtoolsClient().setTimelinePageOpen).toHaveBeenLastCalledWith(false)
 })

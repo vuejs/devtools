@@ -161,7 +161,7 @@ export function triggerComputedRef(computedRef: object): void {
   if (record.dep === record && 'subs' in record) {
     // Vue 3.6 computed refs are their own dep. Recompute on the page's instance.
     record._dirty = true
-    void record.value
+    readUnknownProperty(record, 'value')
 
     // Mark the whole graph before notifying effects: a synchronous watcher may
     // read the same value both directly and through another computed.
@@ -215,7 +215,7 @@ export function triggerComputedRef(computedRef: object): void {
     }
   }
 
-  void record.value
+  readUnknownProperty(record, 'value')
   // Vue only restores EVALUATED when the result changes. A successful forced
   // read still counts as accessed when it returns the same value.
   if (typeof record.flags === 'number') record.flags |= COMPUTED_EVALUATED_FLAG

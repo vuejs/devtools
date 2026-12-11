@@ -30,6 +30,7 @@ export {
   type DevtoolsExtensionFrameControlMessage,
   type DevtoolsExtensionFrameController,
   type DevtoolsExtensionFrameDescriptor,
+  type DevtoolsExtensionFrameRuntimeMessage,
   type DevtoolsExtensionFrameSelectMessage,
   type DevtoolsExtensionFramesChangedMessage,
   type DevtoolsExtensionPortDescriptor,
@@ -50,9 +51,10 @@ export {
 export {
   DEFAULT_DEVTOOLS_RPC_CHANNEL_ID,
   DEVTOOLS_IFRAME_RPC_CONNECT,
+  DEVTOOLS_IFRAME_RPC_DISCONNECT,
   DEVTOOLS_IFRAME_RPC_SOURCE,
   DEVTOOLS_RPC_COMMAND,
-  DEVTOOLS_RPC_EVENT,
+  DEVTOOLS_RPC_EVENTS,
   DEVTOOLS_RPC_QUERY,
 } from './rpc/constants'
 export type {

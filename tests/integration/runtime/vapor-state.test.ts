@@ -134,7 +134,7 @@ describe('Vapor component state', () => {
     const source = Object.assign(() => getter(), {
       _cache: computed(() => (dirty.value, getter())),
     })
-    void source._cache.value
+    expect(source._cache.value.onFresh).toBeTypeOf('function')
     dirty.value++
     getter.mockClear()
     instance.rawValues = undefined

@@ -5,7 +5,8 @@ import { DEFAULT_DEVTOOLS_RPC_CHANNEL_ID } from '../constants'
 import { connectPanelChannel } from 'devframe/in-page-channel'
 import type { DevtoolsInPageProtocol } from '../types'
 import type { RuntimeQuery } from '../../runtime'
-import { DEVTOOLS_RPC_QUERY, DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENT } from '../constants'
+import { DEVTOOLS_RPC_QUERY, DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS } from '../constants'
+import { parseDevtoolsRpcEventBatch } from '../types'
 
 export interface StartIframeDevtoolsRpcHostOptions {
   window?: Window
@@ -44,6 +45,14 @@ export function connectDevtoolsIframeClient(
     allowedOrigins: options.targetOrigin ? [options.targetOrigin] : undefined,
     functions: {},
   })
+  // Without this the page script only notices a closed or reloaded panel after its
+  // heartbeat times out (about 12s), and keeps collecting and emitting until then.
+  // Closing sends `bye`, so the page stops right away. A persisted pagehide means the
+  // whole tab enters the back/forward cache, page script included, so keep the channel.
+  const closeOnPageHide = (event: Event) => {
+    if (!(event as PageTransitionEvent).persisted) channel.close()
+  }
+  clientWindow.addEventListener('pagehide', closeOnPageHide)
   const query = <T>(request: RuntimeQuery): Promise<T> =>
     channel.call(DEVTOOLS_RPC_QUERY, request) as Promise<T>
   return {
@@ -51,9 +60,15 @@ export function connectDevtoolsIframeClient(
     queryCustom: query,
     command: (request) => channel.call(DEVTOOLS_RPC_COMMAND, request),
     commandCustom: (request) => channel.call(DEVTOOLS_RPC_COMMAND, request),
-    onEvent: (handler) => channel.on(DEVTOOLS_RPC_EVENT, handler),
+    onEvent: (handler) =>
+      channel.on(DEVTOOLS_RPC_EVENTS, (batch) => {
+        for (const event of parseDevtoolsRpcEventBatch(batch)) handler(event)
+      }),
     onConnectionChanged: (handler) => channel.events.on('status:updated', handler),
-    dispose: () => channel.close(),
+    dispose: () => {
+      clientWindow.removeEventListener('pagehide', closeOnPageHide)
+      channel.close()
+    },
   }
 }
 

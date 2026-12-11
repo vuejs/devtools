@@ -48,12 +48,13 @@ describe('devframe in-page runtime transport', () => {
       status: 1,
     })
     expect(command).toHaveBeenCalledOnce()
-    const event = vi.fn()
-    panel.on('devtools:event', event)
+    const batch = vi.fn()
+    panel.on('devtools:events', batch)
     runtime.events.dispatch({ type: 'apps:changed', time: Date.now() })
-    await vi.waitFor(() =>
-      expect(event).toHaveBeenCalledWith(expect.objectContaining({ type: 'apps:changed' })),
-    )
+    await vi.waitFor(() => expect(batch).toHaveBeenCalledOnce())
+    expect(JSON.parse(batch.mock.calls[0]![0])).toEqual([
+      expect.objectContaining({ type: 'apps:changed' }),
+    ])
     panel.close()
     await vi.waitFor(() => expect(runtime.isCollectionActive()).toBe(false))
     expect(host.channel.panels).toHaveLength(0)

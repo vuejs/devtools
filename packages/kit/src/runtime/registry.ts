@@ -377,6 +377,36 @@ export class RuntimeRegistry {
     return records
   }
 
+  /**
+   * Lists the app's mounted component instances by walking the live tree, without
+   * recording them. Components outside the expanded DevTools tree have no record.
+   * Besides the root, the walk starts from recorded components without a parent, such
+   * as ones mounted with `render(vnode, el)` in the app's context (modals, toasts).
+   */
+  listComponentInstances(appId: AppId): InstanceRef[] {
+    const app = this.apps.get(appId)
+    if (!app) return []
+    const roots: InstanceRef[] = app.rootInstance ? [app.rootInstance] : []
+    for (const record of app.components.values())
+      if (!record.parentId && record.instance !== app.rootInstance) roots.push(record.instance)
+    const seen = new Set<InstanceRef>()
+    const stack = roots.reverse()
+    const instances: InstanceRef[] = []
+    while (stack.length) {
+      const instance = stack.pop()!
+      if (seen.has(instance) || isBeingDestroyed(instance)) continue
+      seen.add(instance)
+      instances.push(instance)
+      const children = this.getInstanceChildren(instance).map((child) => child.instance)
+      if (isKeepAlive(instance))
+        for (const cached of getKeepAliveCachedInstances(instance))
+          if (!children.includes(cached)) children.push(cached)
+      // Reversed so the walk visits children in render order.
+      for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]!)
+    }
+    return instances
+  }
+
   removeComponent(
     appId: AppId,
     componentId?: ComponentId,
@@ -467,6 +497,31 @@ export class RuntimeRegistry {
     }
   }
 
+  /**
+   * Returns the instance's record, creating it and any unrecorded ancestors below the
+   * nearest recorded one. Components added in collapsed subtrees have no record.
+   */
+  ensureComponentFromInstance(instance: InstanceRef): ComponentRecord | undefined {
+    const missing: InstanceRef[] = []
+    const visited = new Set<InstanceRef>()
+    let current: InstanceRef | undefined = instance
+    while (current && !visited.has(current)) {
+      visited.add(current)
+      const componentId = this.getComponentId(current)
+      let record = componentId ? this.getComponent(componentId) : undefined
+      if (record) {
+        const time = Date.now()
+        for (const child of missing.reverse()) {
+          record = this.ensureComponent(record.appId, child, record.instance, time)
+          if (!record) return
+        }
+        return record
+      }
+      missing.push(current)
+      current = readObjectProperty(current, 'parent')
+    }
+  }
+
   getComponentDepth(record: ComponentRecord): number {
     const app = this.apps.get(record.appId)
     if (!app) return 0
@@ -549,7 +604,8 @@ export class RuntimeRegistry {
       name: record.name,
       version: record.version,
       vapor: record.vapor,
-      componentCount: record.components.size,
+      // Counted from the live tree: components outside the expanded tree have no record.
+      componentCount: this.listComponentInstances(record.id).length,
     }
   }
 

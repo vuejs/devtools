@@ -3,7 +3,7 @@ import type { EncodedValue, ValueEntry } from '@vue/devtools-kit'
 import type { TimelineEntry, TimelineLayerEntry } from '../composables/devtools-client'
 import AppList from '@components/components/AppList.vue'
 import { Pane, Splitpanes } from 'splitpanes'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import RecycleScroller from 'vue-virtual-scroller/components/RecycleScroller'
 import { useDevtoolsClient } from '../composables/devtools-client'
 
@@ -50,6 +50,7 @@ const {
   selectedTimelineLayerId,
   selectedAppId,
   selectTimelineLayer,
+  setTimelinePageOpen,
   timeline,
   timelineLayers,
   timelineRecording,
@@ -304,11 +305,27 @@ function getTimelineLogTypeClass(logType: string | undefined): string {
   }
 }
 
+// A closed or reloaded panel never unmounts this page. Capture runs before the RPC client
+// closes its own channel on the same event.
+const onPageHide = () => setTimelinePageOpen(false)
+const onPageShow = (event: PageTransitionEvent) => {
+  if (event.persisted) setTimelinePageOpen(true)
+}
+
 onMounted(() => {
+  setTimelinePageOpen(true)
+  window.addEventListener('pagehide', onPageHide, { capture: true })
+  window.addEventListener('pageshow', onPageShow)
   observer = new ResizeObserver(([entry]) => {
     horizontal.value = entry.contentRect.width < 700
   })
   if (container.value) observer.observe(container.value)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', onPageHide, { capture: true })
+  window.removeEventListener('pageshow', onPageShow)
+  setTimelinePageOpen(false)
 })
 
 onUnmounted(() => {
