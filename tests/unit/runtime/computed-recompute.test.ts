@@ -109,7 +109,7 @@ it('reads and recomputes an option accessed directly in the active Vue 3.6 scope
     Vue36.createApp({
       computed: { answer: getter },
       created(this: { answer: number }) {
-        void this.answer
+        expect(this.answer).toBe(7)
       },
       render: () => 'idle',
     }),

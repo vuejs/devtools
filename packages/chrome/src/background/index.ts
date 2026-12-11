@@ -18,9 +18,7 @@ function injectPageRuntimeBridge({ tabId, frameId }: PageRuntimeBridgeTarget): v
       files: ['dist/content-bridge.js'],
       target: frameId == null ? { allFrames: true, tabId } : { frameIds: [frameId], tabId },
     },
-    () => {
-      void chrome.runtime.lastError
-    },
+    () => chrome.runtime.lastError,
   )
 }
 
@@ -55,9 +53,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 })
 
 function requestTabDetection(tabId: number): void {
-  chrome.tabs.sendMessage(tabId, createVueDevtoolsDetectionRequestMessage(), () => {
-    void chrome.runtime.lastError
-  })
+  chrome.tabs.sendMessage(
+    tabId,
+    createVueDevtoolsDetectionRequestMessage(),
+    () => chrome.runtime.lastError,
+  )
 }
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {

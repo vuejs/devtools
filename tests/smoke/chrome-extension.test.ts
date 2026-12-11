@@ -266,8 +266,7 @@ describe('Chrome MV3 extension smoke test', () => {
             chromeApi.runtime.sendMessage(
               { source: 'vue-devtools:chrome', tabId: id, type: 'vue-devtools:detection-query' },
               (payload) => {
-                void chromeApi.runtime.lastError
-                resolve(!!payload?.vueDetected)
+                resolve(!chromeApi.runtime.lastError && !!payload?.vueDetected)
               },
             )
           }),

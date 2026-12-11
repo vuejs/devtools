@@ -136,7 +136,7 @@ describe('unaccessed computed snapshots', () => {
                 },
               },
               created(this: { answer: number }) {
-                if (consumer === 'created') void this.answer
+                if (consumer === 'created') expect(this.answer).toBe(6)
               },
               render(this: { answer: number }) {
                 return consumer === 'render' ? String(this.answer) : 'idle'

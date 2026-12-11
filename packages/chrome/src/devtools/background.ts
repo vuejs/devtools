@@ -66,8 +66,7 @@ function isVueDetectedInAnyFrame(): Promise<boolean> {
     chrome.runtime.sendMessage(
       createVueDevtoolsDetectionQueryMessage(chrome.devtools.inspectedWindow.tabId),
       (payload?: VueDevtoolsDetectionPayload) => {
-        void chrome.runtime.lastError
-        resolve(!!payload?.vueDetected)
+        resolve(!chrome.runtime.lastError && !!payload?.vueDetected)
       },
     )
   })

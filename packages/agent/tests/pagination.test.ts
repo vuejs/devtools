@@ -303,7 +303,7 @@ it.each(['array', 'object', 'string'] as const)(
           : 'x'.repeat(6000)
     const getter = vi.fn(() => payload)
     const cached = computed(getter)
-    void cached.value
+    expect(cached.value).toBe(payload)
     const { tools, fixture, componentId } = await setup({})
     Object.assign(fixture.instances[0]!, { setupState: { cached } })
     const target = {
