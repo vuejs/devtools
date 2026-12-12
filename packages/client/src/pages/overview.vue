@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import DevToolsLogo from '../components/common/DevToolsLogo.vue'
-import { useDevtoolsClient } from '../composables/devtools-client'
+import { useDevtoolsClient, useOverviewComponentCount } from '../composables/devtools-client'
 import { version } from '../../package.json'
 
-const { apps, pageCount, selectedApp, totalComponents } = useDevtoolsClient()
+const { apps, pageCount, selectedApp } = useDevtoolsClient()
+const totalComponents = useOverviewComponentCount()
 
 const vueVersion = computed(() => selectedApp.value?.version ?? apps.value[0]?.version ?? '-')
 
