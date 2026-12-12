@@ -136,6 +136,7 @@ const {
   expandedValues,
   inspectorInvalidations,
   fetchComponentState,
+  discardComponentStateRead,
   resetComponentStateRequests,
   fetchInspectorState,
   selectInspectorNode,
@@ -312,6 +313,9 @@ export function useDevtoolsClient() {
 export function setComponentPageActive(active: boolean) {
   if (componentPageActive === active) return
   componentPageActive = active
+  // A read started before a skipped invalidation cannot satisfy the next refresh.
+  // Keep in-flight edits and the user's entry limit across page changes.
+  discardComponentStateRead()
   if (!active) {
     componentTreeLoader.cancel()
     return
