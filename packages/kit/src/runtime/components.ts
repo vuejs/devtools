@@ -205,12 +205,21 @@ export class ComponentTreeStore {
     const appId = snapshot.appId
     snapshot.truncated = true
     let maxDepth = this.budget.maxInitialDepth
-    while (maxDepth > 0 && measureRuntimeMessageBytes(snapshot) > maxMessageBytes) {
+    // The decorated snapshot is already over budget. Only remeasure it after
+    // removing nodes, as a wide tree can have several empty levels.
+    while (maxDepth > 0) {
+      const previousLength = snapshot.nodes.length
       maxDepth--
       snapshot.nodes = snapshot.nodes.filter((node) => {
         const record = this.registry.getComponent(node.id, appId)
         return record && this.registry.getComponentDepth(record) <= maxDepth
       })
+      if (
+        maxDepth > 0 &&
+        snapshot.nodes.length < previousLength &&
+        measureRuntimeMessageBytes(snapshot) <= maxMessageBytes
+      )
+        break
     }
     const visible = this.getVisibleNodes(appId)
     const expanded = this.getExpandedNodes(appId)
