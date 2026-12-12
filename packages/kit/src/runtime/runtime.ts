@@ -12,6 +12,7 @@ import { createRuntimeEventLog, type RuntimeEventLog } from './events'
 import { registerComponentHandlers } from './handlers/components'
 import { registerInspectorHandlers } from './handlers/inspectors'
 import { registerRouterHandlers } from './handlers/router'
+import { readBoolean } from './handlers/shared'
 import { registerTimelineHandlers } from './handlers/timeline'
 import { RuntimeInspectorStore } from './inspectors'
 import { createRuntimePerformanceMonitor, type RuntimePerformanceMonitor } from './performance'
@@ -376,9 +377,14 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
   highlight = createComponentUpdateHighlight(
     runtime as Parameters<typeof createComponentUpdateHighlight>[0],
   )
-  runtime.registerQuery<AppsSnapshotMessage>('apps:snapshot', () => ({
-    apps: runtime.registry.listApps().map((record) => runtime.registry.toAppSnapshot(record)),
-  }))
+  runtime.registerQuery<AppsSnapshotMessage>('apps:snapshot', (query) => {
+    const includeCount = readBoolean(query.payload, 'includeComponentCount') !== false
+    return {
+      apps: runtime.registry
+        .listApps()
+        .map((record) => runtime.registry.toAppSnapshot(record, includeCount)),
+    }
+  })
   runtime.registerQuery('runtime:health', () => ({
     status: 'ready',
     performance: runtime.performance.snapshot(),

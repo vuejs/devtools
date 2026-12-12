@@ -598,14 +598,14 @@ export class RuntimeRegistry {
     return refreshed
   }
 
-  toAppSnapshot(record: AppRecord): AppSnapshot {
+  toAppSnapshot(record: AppRecord, includeComponentCount = true): AppSnapshot {
     return {
       id: record.id,
       name: record.name,
       version: record.version,
       vapor: record.vapor,
       // Counted from the live tree: components outside the expanded tree have no record.
-      componentCount: this.listComponentInstances(record.id).length,
+      componentCount: includeComponentCount ? this.listComponentInstances(record.id).length : 0,
     }
   }
 

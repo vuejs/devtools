@@ -38,6 +38,23 @@ describe('DevtoolsRuntime', () => {
     expect(components.nodes[0]?.name).toBe('FixtureRoot')
   })
 
+  it('skips component enumeration only when the app query explicitly opts out', async () => {
+    const { app } = createComponentTreeFixture(6)
+    runtime = createDevtoolsRuntime()
+    runtime.dispatch({ type: 'app:init', app, time: 1, version: '3.5.0', vueTypes: {} })
+    const list = vi.spyOn(runtime.registry, 'listComponentInstances')
+    const light = await runtime.query({
+      type: 'apps:snapshot',
+      payload: { includeComponentCount: false },
+    })
+    expect(list).not.toHaveBeenCalled()
+    expect(light.apps[0]?.componentCount).toBe(0)
+    app._instance.subTree.children.pop()
+    const full = await runtime.query({ type: 'apps:snapshot' })
+    expect(full.apps[0]).toEqual({ ...light.apps[0], componentCount: 5 })
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   it('coalesces scheduled work by key before a flush', async () => {
     runtime = createDevtoolsRuntime()
     const calls: string[] = []
