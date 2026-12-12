@@ -54,18 +54,35 @@ export function registerComponentHandlers(
     const record = query.appId
       ? runtime.registry.getApp(query.appId)
       : runtime.registry.listApps()[0]
-    const hasHooks = runtime.hasPluginHook('visitComponentTree', record?.app)
-    const snapshot = runtime.components.snapshot(
-      query.appId,
-      hasHooks ? Number.POSITIVE_INFINITY : maxBytes,
-      hasHooks ? undefined : readNumber(query.payload, 'maxInitialNodes'),
-    )
-    if (!hasHooks) return snapshot
+    if (!record || !runtime.hasPluginHook('visitComponentTree', record.app))
+      return runtime.components.snapshot(
+        query.appId,
+        maxBytes,
+        readNumber(query.payload, 'maxInitialNodes'),
+      )
     const filter = readString(query.payload, 'filter') ?? ''
-    await applyVisitComponentTreeHooks(runtime, snapshot.nodes, filter)
-    // Hooks run once, in the original order. Oversized results retain their
-    // already-decorated shallow nodes instead of invoking plugins again.
-    return runtime.components.fitSnapshot(snapshot, maxBytes)
+    return runtime.components.visitorSnapshot(
+      record,
+      maxBytes,
+      (node, instance) => visitNode(runtime, node, instance, filter),
+      (invalidate) => {
+        const add = runtime.subscribe('component:add', (event) => {
+          if (event.appId === record.id) invalidate()
+        })
+        const remove = runtime.subscribe('component:remove', (event) => {
+          if (event.appId === record.id) invalidate()
+        })
+        const reorder = runtime.subscribe('components:treePatched', (event) => {
+          if (event.appId === record.id && event.patches.some((patch) => patch.op === 'reorder'))
+            invalidate()
+        })
+        return () => {
+          add()
+          remove()
+          reorder()
+        }
+      },
+    )
   })
 
   runtime.registerQuery<ComponentTreeSnapshotMessage>('components:search', async (query) => {
@@ -512,15 +529,24 @@ async function applyVisitComponentTreeHooks(
     const record = runtime.registry.getComponent(node.id, node.appId)
     if (!record) continue
 
-    node.tags ??= []
-    await runtime.callPluginHook('visitComponentTree', {
-      app: runtime.registry.getApp(record.appId)?.app,
-      componentInstance: record.instance,
-      treeNode: node,
-      filter,
-    })
-    if (!node.tags.length) node.tags = undefined
+    await visitNode(runtime, node, record.instance, filter)
   }
+}
+
+async function visitNode(
+  runtime: DevtoolsRuntime,
+  node: ComponentSnapshot,
+  instance: object,
+  filter: string,
+) {
+  node.tags ??= []
+  await runtime.callPluginHook('visitComponentTree', {
+    app: runtime.registry.getApp(node.appId)?.app,
+    componentInstance: instance,
+    treeNode: node,
+    filter,
+  })
+  if (!node.tags.length) node.tags = undefined
 }
 
 async function applyInspectComponentHooks(
