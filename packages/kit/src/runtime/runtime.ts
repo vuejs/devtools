@@ -130,7 +130,10 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
       case 'app:unmount': {
         cancelComponentInspection()
         const appId = result && 'components' in result ? result.id : undefined
-        if (appId) components.removeApp(appId)
+        if (result && 'components' in result) {
+          components.removeApp(result.id)
+          componentState.forgetAppVersions(result.components)
+        }
         for (const removed of inspectors.removeByApp(event.app)) {
           events.dispatch({
             type: 'inspectors:changed',
@@ -171,6 +174,9 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
           })
         }
+        // Publish the final invalidation with the previous sequence intact.
+        if (componentId && event.type === 'component:remove')
+          componentState.forgetVersion(componentId)
         if (componentId)
           events.dispatch({
             type: 'components:changed',
