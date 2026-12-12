@@ -96,7 +96,7 @@ export function createDevtoolsKit(options: DevtoolsKitOptions): DevtoolsKit {
   runtime.setPluginHookRunner(
     (key, payload, pluginId) =>
       pluginId ? plugins.callHookFor(pluginId, key, payload) : plugins.callHook(key, payload),
-    (key) => plugins.hasHook(key),
+    (key, app) => plugins.hasHook(key, app),
   )
   const disposers: Array<() => void> = []
   let installedHook: InstalledDevtoolsHook | undefined
