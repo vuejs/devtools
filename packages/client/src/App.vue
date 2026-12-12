@@ -34,11 +34,8 @@ const activeTab = computed<DevtoolsTabId>(() => {
   const tabId = route.meta.tabId
   return typeof tabId === 'string' ? (tabId as DevtoolsTabId) : 'components'
 })
-watch(
-  activeTab,
-  (tab) => setComponentPageActive(tab === 'components' || tab === 'graph'),
-  { immediate: true },
-)
+const treePage = computed(() => activeTab.value === 'components' || activeTab.value === 'graph')
+watch(treePage, setComponentPageActive, { immediate: true })
 
 const { mainTabs, systemTabs } = useDevtoolsTabs(activeTab)
 const commandTabs = computed(() => [...mainTabs.value, ...systemTabs.value])
