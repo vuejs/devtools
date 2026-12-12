@@ -176,8 +176,14 @@ export function createPluginController(runtime: DevtoolsRuntime): PluginControll
       )
     },
     async callHook(key, payload) {
+      // Snapshot recipients before invoking any plugin. Check each registration at
+      // dispatch time so an earlier handler can still install a later one.
       const all = [...plugins.values()].flatMap((plugin) => plugin.adapters)
-      await Promise.all(all.map((adapter) => callAdapterHook(adapter, key, payload)))
+      const pending: Promise<void>[] = []
+      for (const adapter of all) {
+        if (adapter.hasHook(key)) pending.push(callAdapterHook(adapter, key, payload))
+      }
+      await Promise.all(pending)
     },
     async callHookFor(pluginId, key, payload) {
       const all = plugins.get(pluginId)?.adapters ?? []
