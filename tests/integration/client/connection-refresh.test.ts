@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { flushPromises } from '@vue/test-utils'
+import { effectScope } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const { command, dispose, onEvent, query, transport } = vi.hoisted(() => ({
@@ -65,6 +66,7 @@ import {
   startDevtoolsClient,
   stopDevtoolsClient,
   useDevtoolsClient,
+  useOverviewComponentCount,
 } from '../../../packages/client/src/composables/devtools-client'
 
 describe('Devtools client connection refresh', () => {
@@ -72,6 +74,36 @@ describe('Devtools client connection refresh', () => {
     stopDevtoolsClient()
     transport.onConnectionChanged = undefined
     vi.useRealTimers()
+  })
+
+  it('only requests live counts while Overview is mounted and ignores stale reads', async () => {
+    query.mockClear()
+    const client = useDevtoolsClient()
+    await client.refreshData()
+    expect(query).toHaveBeenCalledWith({
+      type: 'apps:snapshot',
+      payload: { includeComponentCount: false },
+    })
+    const scope = effectScope()
+    let resolve!: (value: Awaited<ReturnType<typeof query>>) => void
+    query.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        }),
+    )
+    const count = scope.run(() => useOverviewComponentCount())!
+    expect(query).toHaveBeenLastCalledWith({ type: 'apps:snapshot' })
+    await client.refreshData()
+    await flushPromises()
+    expect(count.value).toBe(1)
+    resolve({ apps: [{ id: 'old', name: 'Old', version: '3.5.0', componentCount: 99 }] })
+    await flushPromises()
+    expect(count.value).toBe(1)
+    scope.stop()
+    query.mockClear()
+    await client.refreshData()
+    expect(query.mock.calls.filter(([q]) => q.type === 'apps:snapshot')).toHaveLength(1)
   })
 
   it('uses transport connection events without a second health polling loop', async () => {
