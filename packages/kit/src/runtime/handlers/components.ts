@@ -50,16 +50,21 @@ export function registerComponentHandlers(
 
   runtime.registerQuery<ComponentTreeSnapshotMessage>('components:treeSnapshot', async (query) => {
     const maxBytes = runtime.budget.transport.maxMessageBytes
-    const hasHooks = runtime.hasPluginHook('visitComponentTree')
+    // Match the app selected by snapshot, including queries without an explicit id.
+    const record = query.appId
+      ? runtime.registry.getApp(query.appId)
+      : runtime.registry.listApps()[0]
+    const hasHooks = runtime.hasPluginHook('visitComponentTree', record?.app)
     const snapshot = runtime.components.snapshot(
       query.appId,
       hasHooks ? Number.POSITIVE_INFINITY : maxBytes,
     )
+    if (!hasHooks) return snapshot
     const filter = readString(query.payload, 'filter') ?? ''
     await applyVisitComponentTreeHooks(runtime, snapshot.nodes, filter)
     // Hooks run once, in the original order. Oversized results retain their
     // already-decorated shallow nodes instead of invoking plugins again.
-    return hasHooks ? runtime.components.fitSnapshot(snapshot, maxBytes) : snapshot
+    return runtime.components.fitSnapshot(snapshot, maxBytes)
   })
 
   runtime.registerQuery<ComponentTreeSnapshotMessage>('components:search', async (query) => {
