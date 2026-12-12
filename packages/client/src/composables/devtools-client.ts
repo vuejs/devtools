@@ -66,6 +66,8 @@ const reactivityGraphEnabled = computed(() =>
 const totalComponents = computed(() => apps.value.reduce((sum, app) => sum + app.componentCount, 0))
 const openInEditorAvailable = computed(() => capabilities.value.openInEditor)
 
+// Standalone consumers without a router keep the original eager behavior.
+let componentPageActive = true
 let runtimeEventsReady = false
 let refreshAfterInitialSnapshot = false
 const initialTimelineLayers = new Map<string, DevtoolsRpcEvent>()
@@ -265,6 +267,18 @@ export function useDevtoolsClient() {
   }
 }
 
+export function setComponentPageActive(active: boolean) {
+  if (componentPageActive === active) return
+  componentPageActive = active
+  if (!active) {
+    componentTreeLoader.cancel()
+    return
+  }
+  // Patches may have been skipped. A new refresh supersedes an in-flight
+  // background snapshot, including one started before the first connection.
+  if (connected.value || loading.value) void refreshData()
+}
+
 export function startDevtoolsClient() {
   connection.start()
 }
@@ -317,7 +331,7 @@ async function refreshData() {
       ? requestedAppId
       : appSnapshot.apps[0]?.id
     const [componentSnapshot, nextRouter, inspectorSnapshot] = await Promise.all([
-      client.query({ type: 'components:treeSnapshot', appId }),
+      componentPageActive ? client.query({ type: 'components:treeSnapshot', appId }) : undefined,
       fetchRouterSnapshot(client, appId),
       fetchInspectorsSnapshot(client, appId),
     ])
@@ -326,8 +340,10 @@ async function refreshData() {
     // Commit one consistent snapshot; no awaited work may publish an older selection.
     apps.value = appSnapshot.apps
     selectedAppId.value = appId
-    components.value = componentSnapshot.nodes
-    componentTreeTruncated.value = componentSnapshot.truncated === true
+    if (componentPageActive && componentSnapshot) {
+      components.value = componentSnapshot.nodes
+      componentTreeTruncated.value = componentSnapshot.truncated === true
+    }
     capabilities.value = nextCapabilities
     routerSnapshot.value = nextRouter
     plugins.value = pluginSnapshot.plugins
@@ -347,7 +363,8 @@ async function refreshData() {
     void syncTimelineSettings(client)
     clearConnectionRetryTimer()
     scheduleConnectionHealthCheck()
-    if (selectedComponentId.value) void fetchComponentState(selectedComponentId.value)
+    if (componentPageActive && selectedComponentId.value)
+      void fetchComponentState(selectedComponentId.value)
   } catch (err) {
     if (!isCurrent()) return
     error.value = err instanceof Error ? err.message : String(err)
@@ -454,6 +471,7 @@ function attachRuntimeEvents(client: DevtoolsRpcClient) {
     handleTimelineEvent(event)
 
     if (event.type === 'components:treePatched') {
+      if (!componentPageActive) return
       if (!event.appId || event.appId !== selectedAppId.value) return
       componentTreeLoader.observe(event.patches ?? [])
       applyComponentTreePatches(event.patches ?? [])
@@ -462,6 +480,7 @@ function attachRuntimeEvents(client: DevtoolsRpcClient) {
     }
 
     if (event.type === 'components:stateInvalidated') {
+      if (!componentPageActive) return
       const componentId = event.componentId
       if (
         componentId &&
