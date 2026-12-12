@@ -1,3 +1,4 @@
+import { createComponentSnapshot } from './component-snapshot'
 import { getRootNodesFromInstance } from './component-inspector'
 import type {
   AppSnapshot,
@@ -355,7 +356,6 @@ export class RuntimeRegistry {
       if (depth >= maxDepth) return
 
       const children = this.getInstanceChildren(instance)
-      const activeChildren = new Set(children.map((child) => child.instance))
 
       for (const child of children) {
         if (stopped) break
@@ -367,6 +367,7 @@ export class RuntimeRegistry {
       }
 
       if (isKeepAlive(instance)) {
+        const activeChildren = new Set(children.map((child) => child.instance))
         for (const cached of getKeepAliveCachedInstances(instance)) {
           if (!activeChildren.has(cached)) walk(cached, instance, depth + 1, { inactive: true })
         }
@@ -538,9 +539,13 @@ export class RuntimeRegistry {
   }
 
   getComponentChildCount(record: ComponentRecord): number {
-    const children = this.getInstanceChildren(record.instance).map((child) => child.instance)
-    const childInstances = new Set(children)
-    if (isKeepAlive(record.instance)) {
+    const children = this.getInstanceChildren(record.instance)
+    const keepAlive = isKeepAlive(record.instance)
+    if (!keepAlive && children.length < 2) return children.length
+
+    const childInstances = new Set<InstanceRef>()
+    for (const child of children) childInstances.add(child.instance)
+    if (keepAlive) {
       for (const cached of getKeepAliveCachedInstances(record.instance)) childInstances.add(cached)
     }
     return childInstances.size
@@ -610,22 +615,7 @@ export class RuntimeRegistry {
   }
 
   toComponentSnapshot(record: ComponentRecord): ComponentSnapshot {
-    return {
-      id: record.id,
-      appId: record.appId,
-      parentId: record.parentId,
-      name: record.name,
-      file: record.file,
-      renderKey: record.renderKey,
-      inactive: record.inactive,
-      isFragment: record.isFragment,
-      tags: record.tags,
-      domOrder: record.domOrder,
-      consoleId: record.consoleId,
-      autoOpen: record.autoOpen,
-      updatedAt: record.updatedAt,
-      childCount: this.getComponentChildCount(record),
-    }
+    return createComponentSnapshot(record, this.getComponentChildCount(record))
   }
 }
 
@@ -844,38 +834,45 @@ function getInternalInstanceChildrenFromVNode(
   vnode: object,
   tags: ComponentTreeNodeTag[] = [],
 ): WalkedComponentChild[] {
+  const result: WalkedComponentChild[] = []
+  collectVNodeChildren(vnode, tags, result)
+  return result
+}
+
+// Share one output array across element wrappers, including nested fragments.
+function collectVNodeChildren(
+  vnode: object,
+  tags: ComponentTreeNodeTag[],
+  result: WalkedComponentChild[],
+): void {
   const component = readObjectProperty(vnode, 'component')
   if (component && !isBeingDestroyed(component) && !isComponentHidden(component)) {
-    return [{ instance: component, tags }]
+    result.push({ instance: component, tags })
+    return
   }
 
   const suspense = readObjectProperty(vnode, 'suspense')
   if (suspense) {
     const activeBranch = readObjectProperty(suspense, 'activeBranch')
     if (activeBranch) {
-      const suspenseKey =
-        readBooleanProperty(suspense, 'isInFallback') === true
-          ? 'suspense fallback'
-          : 'suspense default'
-      return getInternalInstanceChildrenFromVNode(activeBranch, [
-        ...tags,
-        {
-          label: suspenseKey,
-          textColor: 0xffffff,
-          backgroundColor: 0xe492e4,
-        },
-      ])
+      const tag = {
+        label:
+          readBooleanProperty(suspense, 'isInFallback') === true
+            ? 'suspense fallback'
+            : 'suspense default',
+        textColor: 0xffffff,
+        backgroundColor: 0xe492e4,
+      }
+      collectVNodeChildren(activeBranch, [...tags, tag], result)
+      return
     }
   }
 
   const children = readUnknownProperty(vnode, 'children')
-  if (!Array.isArray(children)) return []
-
-  return children.flatMap((child) =>
-    child != null && typeof child === 'object'
-      ? getInternalInstanceChildrenFromVNode(child, tags)
-      : [],
-  )
+  if (!Array.isArray(children)) return
+  for (const child of children) {
+    if (child != null && typeof child === 'object') collectVNodeChildren(child, tags, result)
+  }
 }
 
 function isKeepAlive(instance: object): boolean {
