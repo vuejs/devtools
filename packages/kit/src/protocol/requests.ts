@@ -66,6 +66,7 @@ export interface RuntimeQueryMap {
       componentId: string
       maxEntries?: number
       maxPreviewEntries?: number
+      includeReactivityGraph?: boolean
     } & StatePageOptions
     result: ComponentStateSnapshotMessage | undefined
   }
