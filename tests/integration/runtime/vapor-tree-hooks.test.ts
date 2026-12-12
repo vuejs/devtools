@@ -370,6 +370,10 @@ describe('Vapor tree via devtools hooks', () => {
       },
     } as never)
     await mount(defineVaporComponent({ name: 'Root', setup: () => createComponent(Child) }))
+    await runtime!.command({
+      type: 'timeline:setPageOpen',
+      payload: { clientId: 'vapor', revision: 1, open: true },
+    })
     const events = vi.fn()
     const emits = vi.fn()
     runtime!.subscribe('timeline:eventAdded', events)
