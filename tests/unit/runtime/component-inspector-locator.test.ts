@@ -48,11 +48,73 @@ describe('component inspector page locator', () => {
     child.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
     outside.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
     expect(document.getElementById(OVERLAY_ID)).toBeNull()
+    const press = new PointerEvent('pointerdown', { bubbles: true, cancelable: true })
     const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    outside.dispatchEvent(press)
     outside.dispatchEvent(click)
+    expect(press.defaultPrevented).toBe(false)
     expect(click.defaultPrevented).toBe(false)
     child.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     await expect(inspection).resolves.toEqual({ appId: 'app:0', componentId: childId })
+  })
+
+  // https://github.com/vuejs/devtools/issues/1177
+  it('keeps the selecting press and click away from the page', async () => {
+    runtime = createDevtoolsRuntime()
+    const { child, childId } = mountStoppedParentTree(runtime)
+    const received: string[] = []
+    const events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((type) => {
+      child.addEventListener(type, () => received.push(type))
+      const EventType = type.startsWith('pointer') ? PointerEvent : MouseEvent
+      return new EventType(type, { bubbles: true, cancelable: true })
+    })
+    const inspection = inspectComponentInPage(runtime)
+
+    for (const event of events) child.dispatchEvent(event)
+
+    await expect(inspection).resolves.toEqual({ appId: 'app:0', componentId: childId })
+    expect(received).toEqual([])
+    expect(events.map((event) => event.defaultPrevented)).toEqual([true, true, true, true, true])
+
+    child.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
+    expect(received).toEqual(['pointerdown'])
+  })
+
+  it('keeps press and release paired when a drag crosses a component', async () => {
+    runtime = createDevtoolsRuntime()
+    const { child } = mountStoppedParentTree(runtime)
+    const outside = document.createElement('div')
+    document.body.append(outside)
+    const received: string[] = []
+    const listeners = new AbortController()
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+      document.addEventListener(type, () => received.push(type), { signal: listeners.signal })
+    const drag = (from: Element, to: Element) => {
+      from.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
+      from.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      to.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }))
+      to.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }))
+    }
+    const inspection = inspectComponentInPage(runtime)
+
+    drag(outside, child)
+    expect(received).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+
+    received.length = 0
+    drag(child, outside)
+    expect(received).toEqual([])
+
+    const pointer = (type: string, pointerId: number, target: Element) =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId }))
+    pointer('pointerdown', 1, child)
+    pointer('pointerdown', 2, outside)
+    pointer('pointerup', 1, outside)
+    pointer('pointerup', 2, child)
+    expect(received).toEqual(['pointerdown', 'pointerup'])
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await expect(inspection).resolves.toBeUndefined()
+    listeners.abort()
   })
 
   it('registers an unloaded child and returns its path without loading siblings', async () => {
