@@ -193,6 +193,25 @@ describe('client state refresh and component patches', () => {
     expect(module.useDevtoolsClient().componentState.value?.version).toBe(2)
   })
 
+  it('discards a pending read across a page change even with the same selection', async () => {
+    await startClient()
+    const stale = deferred<unknown>()
+    query.mockImplementationOnce(() => stale.promise)
+    invalidate(2)
+    module.setComponentPageActive(false)
+    version = 3
+    invalidate(3)
+    expect(stateQueries()).toHaveLength(1)
+    module.setComponentPageActive(true)
+    await flushPromises()
+    expect(stateQueries()).toHaveLength(2)
+    expect(module.useDevtoolsClient().componentState.value?.version).toBe(3)
+
+    stale.resolve({ componentId: 'root', version: 2, sections: [] })
+    await flushPromises()
+    expect(module.useDevtoolsClient().componentState.value?.version).toBe(3)
+  })
+
   it('retries when a newer invalidation arrives while a state snapshot is in flight', async () => {
     await startClient()
     const pending = deferred<unknown>()
