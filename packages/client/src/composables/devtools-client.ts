@@ -63,7 +63,6 @@ const pageCount = computed(() => {
 const reactivityGraphEnabled = computed(() =>
   supportsReactivityGraphVueVersion(selectedApp.value?.version),
 )
-const totalComponents = computed(() => apps.value.reduce((sum, app) => sum + app.componentCount, 0))
 const openInEditorAvailable = computed(() => capabilities.value.openInEditor)
 
 let runtimeEventsReady = false
@@ -185,6 +184,29 @@ watch([connected, () => settings.highlightUpdates], ([isConnected, highlightUpda
     .catch(() => {})
 })
 
+// Counting walks every mounted instance. Only subscribe while Overview is mounted.
+export function useOverviewComponentCount() {
+  const count = ref(0)
+  watch(
+    apps,
+    async (current, _, onCleanup) => {
+      count.value = 0
+      if (!current.length) return
+      const client = getRpcClient()
+      if (!client) return
+      let stale = false
+      onCleanup(() => {
+        stale = true
+      })
+      const snapshot = await client.query({ type: 'apps:snapshot' }).catch(() => undefined)
+      if (stale || !snapshot || apps.value !== current) return
+      count.value = snapshot.apps.reduce((sum, app) => sum + app.componentCount, 0)
+    },
+    { immediate: true },
+  )
+  return count
+}
+
 export function useDevtoolsClient() {
   return {
     apps,
@@ -218,7 +240,6 @@ export function useDevtoolsClient() {
     disabledTimelineLayerIds,
     timelineLayers,
     timelineRecording,
-    totalComponents,
     callInspectorAction,
     callInspectorNodeAction,
     openInEditorAvailable,
@@ -308,7 +329,7 @@ async function refreshData() {
   loading.value = true
   try {
     const [appSnapshot, nextCapabilities, pluginSnapshot] = await Promise.all([
-      client.query({ type: 'apps:snapshot' }),
+      client.query({ type: 'apps:snapshot', payload: { includeComponentCount: false } }),
       client.query({ type: 'devtools:capabilities' }).catch(() => ({ openInEditor: false })),
       client.query({ type: 'plugins:snapshot' }),
     ])
