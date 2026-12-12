@@ -14,6 +14,7 @@ import { applyComponentTreePatches } from '../../../packages/client/src/utils/co
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -40,6 +41,36 @@ function treeInsert(index: number, time = index): RuntimeDomainEvent {
 }
 
 describe('runtime RPC event buffer', () => {
+  it.each([false, true])('yields inside a tree burst and handles clear=%s', async (clear) => {
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))
+    let resume!: () => void
+    const pause = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const yieldTask = vi.fn(() => pause)
+    vi.stubGlobal('scheduler', { yield: yieldTask })
+    const wire: DevtoolsRpcEvent[] = []
+    const buffer = createRuntimeEventBuffer({
+      budget: resolveRuntimeBudget(),
+      emit: eventsOf((event) => wire.push(event)),
+      performance: createRuntimePerformanceMonitor(true),
+      setBackpressurePaused: vi.fn(),
+    })
+    for (let i = 0; i < 150; i++) buffer.enqueue(treeInsert(i))
+    const first = buffer.flush()
+    expect(yieldTask).toHaveBeenCalledOnce()
+    expect(wire).toHaveLength(0)
+    if (clear) buffer.clear()
+    buffer.enqueue({ type: 'apps:changed', appId: 'app:1', time: 151 })
+    const second = buffer.flush()
+    resume()
+    await Promise.all([first, second])
+    expect(wire.at(-1)?.type).toBe('apps:changed')
+    expect(wire).toHaveLength(clear ? 1 : 2)
+    if (!clear) expect(wire[0]?.patches).toHaveLength(150)
+  })
+
   it('flushes after the producing task, as one message', async () => {
     vi.useFakeTimers()
     const emit = vi.fn(async (_batch: string) => {})
