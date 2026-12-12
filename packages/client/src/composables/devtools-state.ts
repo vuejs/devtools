@@ -12,6 +12,8 @@ import { ref, watch } from 'vue'
 type CustomEncodedValue = Extract<EncodedValue, { kind: 'custom' }>
 const DEFAULT_STATE_SHOW_MORE_SIZE = 30
 
+export const graphPageOpen = ref(false)
+
 interface DevtoolsStateOptions {
   getRpcClient: () => DevtoolsRpcClient | undefined
   runtimeVersion: Ref<number>
@@ -45,6 +47,7 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
         key: string
         maxEntries?: number
         minimumVersion: number
+        includeGraph: boolean
         promise: Promise<void>
       }
     | undefined
@@ -59,6 +62,10 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
 
   watch(selectedComponentId, (componentId) => {
     if (componentId) void fetchComponentState(componentId)
+  })
+
+  watch(graphPageOpen, (open) => {
+    if (open && selectedComponentId.value) void fetchComponentState(selectedComponentId.value)
   })
 
   function componentStateRequestKey(componentId: string) {
@@ -96,6 +103,7 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
 
     if (
       pendingStateRequest?.key === key &&
+      (!graphPageOpen.value || pendingStateRequest.includeGraph) &&
       pendingStateRequest.maxEntries === componentStateMaxEntries.value
     ) {
       pendingStateRequest.minimumVersion = Math.max(
@@ -110,6 +118,7 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
     const request = {
       key,
       maxEntries: componentStateMaxEntries.value,
+      includeGraph: graphPageOpen.value,
       minimumVersion,
       promise: Promise.resolve(),
     }
@@ -124,7 +133,11 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
           const snapshot = await client!.query({
             type: 'components:stateSnapshot',
             appId,
-            payload: { componentId, maxEntries: request.maxEntries },
+            payload: {
+              componentId,
+              maxEntries: request.maxEntries,
+              includeReactivityGraph: request.includeGraph,
+            },
           })
           if (
             requestId !== stateRequestSeed ||

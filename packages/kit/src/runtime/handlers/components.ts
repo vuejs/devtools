@@ -103,12 +103,13 @@ export function registerComponentHandlers(
     if (!componentId) return
     const record = runtime.registry.getComponent(componentId, query.appId)
     if (record) exposeComponentInstance(record)
+    const includeGraph = readBoolean(query.payload, 'includeReactivityGraph') !== false
     const options = readStatePageOptions(query.payload)
     if (options) {
       if (!record) return
       const initial = options.snapshotId
         ? undefined
-        : runtime.componentState.snapshot(componentId, 50, 30)!
+        : runtime.componentState.snapshot(componentId, 50, 30, includeGraph)!
       const legacy = initial ? await readInspectComponentEntries(runtime, record, initial) : []
       return runtime.componentState.statePage(
         JSON.stringify(['component', query.appId, componentId]),
@@ -119,7 +120,12 @@ export function registerComponentHandlers(
       )
     }
     const maxPreviewEntries = readNumber(query.payload, 'maxPreviewEntries')
-    const snapshot = runtime.componentState.snapshot(componentId, maxEntries, maxPreviewEntries)
+    const snapshot = runtime.componentState.snapshot(
+      componentId,
+      maxEntries,
+      maxPreviewEntries,
+      includeGraph,
+    )
     if (record && snapshot)
       await applyInspectComponentHooks(
         runtime,
