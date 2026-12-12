@@ -232,17 +232,22 @@ export class ComponentTreeStore {
       if (this.getExpandedNodes(appId).has(id)) continue
       const record = this.registry.getComponent(id, appId)
       if (!record) continue
-      const known = this.getChildren(appId).get(id)
-      const instances = new Set(
-        this.registry
-          .getComponentChildren(record)
-          .map((child) => child.instance)
-          .filter((instance) => !known?.has(this.registry.getComponentId(instance)!)),
-      )
-      if (!instances.size) continue
-      this.pendingChildren.set(id, { appId, instances })
-      for (const instance of instances) this.pendingParents.set(instance, id)
+      const children = this.registry.getComponentChildren(record)
+      if (!children.length) continue
+      const pending = this.collectPendingChildren(appId, id, children)
+      if (pending.instances.size) this.pendingChildren.set(id, pending)
     }
+  }
+
+  private collectPendingChildren(appId: AppId, id: ComponentId, children: WalkedComponentChild[]) {
+    const known = this.getChildren(appId).get(id)
+    const instances = new Set<InstanceRef>()
+    for (const { instance } of children) {
+      if (known?.has(this.registry.getComponentId(instance)!)) continue
+      instances.add(instance)
+      this.pendingParents.set(instance, id)
+    }
+    return { appId, instances }
   }
 
   expand(appId: AppId, componentId: ComponentId): ComponentTreePatchBatch | undefined {
@@ -306,14 +311,10 @@ export class ComponentTreeStore {
         touchedAt: now,
         domOrder: new ComponentDomOrderCache(true),
       }
-      const known = this.getChildren(appId).get(componentId)
-      const pending = new Set(
-        expansion.children
-          .map((child) => child.instance)
-          .filter((instance) => !known?.has(this.registry.getComponentId(instance)!)),
+      this.pendingChildren.set(
+        componentId,
+        this.collectPendingChildren(appId, componentId, expansion.children),
       )
-      this.pendingChildren.set(componentId, { appId, instances: pending })
-      for (const instance of pending) this.pendingParents.set(instance, componentId)
       this.expansions.set(id, expansion)
     }
 
@@ -392,15 +393,8 @@ export class ComponentTreeStore {
     }
     return path.reverse().map((entry) => {
       this.upsert(entry, false)
-      const known = this.getChildren(appId).get(entry.id)
-      const pending = new Set(
-        this.registry
-          .getComponentChildren(entry)
-          .map((child) => child.instance)
-          .filter((instance) => !known?.has(this.registry.getComponentId(instance)!)),
-      )
-      this.pendingChildren.set(entry.id, { appId, instances: pending })
-      for (const instance of pending) this.pendingParents.set(instance, entry.id)
+      const children = this.registry.getComponentChildren(entry)
+      this.pendingChildren.set(entry.id, this.collectPendingChildren(appId, entry.id, children))
       this.getVisibleNodes(appId).add(entry.id)
       return this.toSnapshot(entry)
     })
@@ -444,18 +438,12 @@ export class ComponentTreeStore {
       // before their parent was recorded. Seed from the live instance once.
       const parent = this.registry.getComponent(parentId, appId)
       if (!parent) return
-      const known = this.getChildren(appId).get(parentId)
-      pending = {
+      pending = this.collectPendingChildren(
         appId,
-        instances: new Set(
-          this.registry
-            .getComponentChildren(parent)
-            .map((child) => child.instance)
-            .filter((child) => !known?.has(this.registry.getComponentId(child)!)),
-        ),
-      }
+        parentId,
+        this.registry.getComponentChildren(parent),
+      )
       this.pendingChildren.set(parentId, pending)
-      for (const child of pending.instances) this.pendingParents.set(child, parentId)
     }
     pending.instances.add(instance)
     this.pendingParents.set(instance, parentId)
