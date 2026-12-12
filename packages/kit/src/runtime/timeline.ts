@@ -27,6 +27,7 @@ interface RuntimeTimelineState {
   disabledLayerIds: Set<string>
   // Latest Timeline page state reported by each connected client.
   pages: Map<string, { revision: number; open: boolean }>
+  pageOpen: boolean
   layerOwners: Map<string, string>
   perfGroups: WeakMap<InstanceRef, Map<string, { groupId: number; startTime: number }>>
   perfEndQueue: WeakMap<InstanceRef, Map<string, PerformanceEndEvent>>
@@ -84,6 +85,7 @@ export function createRuntimeTimeline(
     recording: true,
     disabledLayerIds: new Set(),
     pages: new Map(),
+    pageOpen: false,
     layerOwners: new Map(),
     perfGroups: new WeakMap(),
     perfEndQueue: new WeakMap(),
@@ -109,8 +111,8 @@ export function createRuntimeTimeline(
   if (typeof window !== 'undefined') {
     for (const eventType of MOUSE_EVENTS) {
       const handler = (event: MouseEvent) => {
-        if (!shouldRecord(state, 'mouse')) return
-        dispatchTimelineEvent(runtime, handles, state, {
+        if (!state.pageOpen || !admitTimelineEvent(runtime, state, 'mouse')) return
+        dispatchAdmittedTimelineEvent(runtime, handles, {
           layerId: 'mouse',
           title: eventType,
           data: {
@@ -127,8 +129,8 @@ export function createRuntimeTimeline(
 
     for (const eventType of KEYBOARD_EVENTS) {
       const handler = (event: KeyboardEvent) => {
-        if (!shouldRecord(state, 'keyboard')) return
-        dispatchTimelineEvent(runtime, handles, state, {
+        if (!state.pageOpen || !admitTimelineEvent(runtime, state, 'keyboard')) return
+        dispatchAdmittedTimelineEvent(runtime, handles, {
           layerId: 'keyboard',
           title: event.key || eventType,
           data: {
@@ -149,13 +151,14 @@ export function createRuntimeTimeline(
 
   disposers.push(
     runtime.subscribe('component:emit', (event) => {
-      if (!shouldRecord(state, 'component-event')) return
+      // Resolving an emitted event can register the entire missing parent chain.
+      if (!state.pageOpen || !admitTimelineEvent(runtime, state, 'component-event')) return
 
       const ensured = runtime.registry.ensureComponentFromInstance(event.instance)
       const componentRecord = ensured?.appId === event.appId ? ensured : undefined
       const componentName = componentRecord?.name ?? readComponentName(event.instance)
 
-      dispatchTimelineEvent(runtime, handles, state, {
+      dispatchAdmittedTimelineEvent(runtime, handles, {
         appId: event.appId,
         layerId: 'component-event',
         title: event.event,
@@ -231,10 +234,13 @@ export function createRuntimeTimeline(
       const page = state.pages.get(clientId)
       if (page && revision <= page.revision) return
       state.pages.set(clientId, { revision, open })
+      // Recompute on page changes so high-frequency hooks only read a boolean.
+      state.pageOpen = open || [...state.pages.values()].some((client) => client.open)
       if (!isPerformanceRecorded(state)) clearPerformancePairs(state)
     },
     resetPages() {
       state.pages.clear()
+      state.pageOpen = false
       clearPerformancePairs(state)
     },
     isPerformanceRecorded: () => isPerformanceRecorded(state),
@@ -327,21 +333,17 @@ function addPerformanceEnd(
   )
 }
 
-function dispatchTimelineEvent(
+function admitTimelineEvent(
   runtime: DevtoolsRuntime,
-  handles: ValueHandleRegistry,
   state: RuntimeTimelineState,
-  event: TimelineEventInput,
-  performanceMeasure?: 'start' | 'end',
-  performanceType?: string,
-  performanceDuration?: number,
-) {
+  layerId: string,
+): boolean {
   if (
     !runtime.budget.timeline.enabled ||
     !runtime.isCollectionActive() ||
-    !shouldRecord(state, event.layerId)
+    !shouldRecord(state, layerId)
   )
-    return
+    return false
 
   // Bound work before encoding: the transport limit alone still serializes
   // every event in a render burst, including events that will be discarded.
@@ -349,7 +351,7 @@ function dispatchTimelineEvent(
   while (state.eventTimes.length && state.eventTimes[0]! <= now - 1_000) state.eventTimes.shift()
   if (state.eventTimes.length >= runtime.budget.timeline.maxEventsPerSecond) {
     runtime.performance.recordDropped()
-    state.droppedByLayer.set(event.layerId, (state.droppedByLayer.get(event.layerId) ?? 0) + 1)
+    state.droppedByLayer.set(layerId, (state.droppedByLayer.get(layerId) ?? 0) + 1)
     if (!state.limitFlushPending) {
       state.limitFlushPending = true
       queueMicrotask(() => {
@@ -367,9 +369,22 @@ function dispatchTimelineEvent(
           })
       })
     }
-    return
+    return false
   }
   state.eventTimes.push(now)
+  return true
+}
+
+function dispatchTimelineEvent(
+  runtime: DevtoolsRuntime,
+  handles: ValueHandleRegistry,
+  state: RuntimeTimelineState,
+  event: TimelineEventInput,
+  performanceMeasure?: 'start' | 'end',
+  performanceType?: string,
+  performanceDuration?: number,
+) {
+  if (!admitTimelineEvent(runtime, state, event.layerId)) return
 
   // Keep grouping and source property reads before admission. Only these pure
   // built-in payload allocations and duration formatting can be skipped.
@@ -392,6 +407,14 @@ function dispatchTimelineEvent(
     }
   }
 
+  dispatchAdmittedTimelineEvent(runtime, handles, event)
+}
+
+function dispatchAdmittedTimelineEvent(
+  runtime: DevtoolsRuntime,
+  handles: ValueHandleRegistry,
+  event: TimelineEventInput,
+) {
   runtime.events.dispatch({
     type: 'timeline:eventAdded',
     time: event.time ?? Date.now(),
@@ -441,9 +464,7 @@ function encodeTimelineMeta(
 // Vue measures every component render, so these events are only worth their cost on the
 // page's main thread while a client has the Timeline page open.
 function isPerformanceRecorded(state: RuntimeTimelineState): boolean {
-  if (!shouldRecord(state, 'performance')) return false
-  for (const page of state.pages.values()) if (page.open) return true
-  return false
+  return state.pageOpen && shouldRecord(state, 'performance')
 }
 
 function clearPerformancePairs(state: RuntimeTimelineState): void {
