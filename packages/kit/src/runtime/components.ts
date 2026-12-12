@@ -131,21 +131,34 @@ export class ComponentTreeStore {
     return { appId: app.id, version: this.appVersions.get(app.id) ?? 0, nodes }
   }
 
-  snapshot(appId?: AppId, maxMessageBytes = Number.POSITIVE_INFINITY): ComponentTreeSnapshot {
+  snapshot(
+    appId?: AppId,
+    maxMessageBytes = Number.POSITIVE_INFINITY,
+    maxInitialNodes = Number.POSITIVE_INFINITY,
+  ): ComponentTreeSnapshot {
     const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
     if (!app) return { appId, version: 0, nodes: [] }
 
+    const bounded = Number.isFinite(maxMessageBytes) || Number.isFinite(maxInitialNodes)
     let maxDepth = this.budget.maxInitialDepth
     const time = Date.now()
     for (;;) {
+      let count = 0
       let bytes = 0
       let exceeded = false
       let overflowDepth = maxDepth
       const records = this.registry.refreshComponentTree(app.id, {
         maxDepth,
         time,
-        continueAfter: Number.isFinite(maxMessageBytes)
+        continueAfter: bounded
           ? (record) => {
+              // Keep complete levels so every unloaded branch can use the existing
+              // paged expansion path. The root must always be materialized.
+              if (++count > maxInitialNodes && count > 1) {
+                exceeded = true
+                overflowDepth = this.registry.getComponentDepth(record)
+                return false
+              }
               // Child counts can shrink while upserting hidden children. Excluding
               // them and the envelope gives a lower bound, never a false overflow.
               const node = this.toSnapshot(record)
