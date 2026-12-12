@@ -64,6 +64,7 @@ interface EncodeState {
   depth: number
   seen: WeakMap<object, ValueHandle>
   expanded: WeakSet<object>
+  entryCounts: Map<object, number>
   handles: ValueHandleRegistry
   handleScope?: string
   maxDepth: number
@@ -79,6 +80,7 @@ export function encodeValue(value: unknown, options: ValueCodecOptions = {}): En
     entryKeys: options.entryKeys,
     seen: new WeakMap(),
     expanded: new WeakSet(),
+    entryCounts: new Map(),
     handles,
     handleScope: options.handleScope,
     maxDepth: options.maxDepth ?? 2,
@@ -186,6 +188,17 @@ function encodeReference(value: object, handle: ValueHandle, state: EncodeState)
 
   if (value instanceof Set) return encodeSet(value, handle, state)
 
+  // At the depth limit, aliases only need a count. Keep it local to this
+  // encodeValue call and never use it to satisfy an actual preview or page.
+  if (state.depth >= state.maxDepth && !state.entryKeys) {
+    let entries = state.entryCounts.get(value)
+    if (entries === undefined) {
+      entries = safeOwnEnumerableStringKeys(value).length
+      state.entryCounts.set(value, entries)
+    }
+    return { kind: 'object', name: getObjectName(value), entries, preview: [], handle }
+  }
+
   return encodeObject(value, handle, state)
 }
 
@@ -263,6 +276,8 @@ function encodeOwnProperty(target: object, key: string, state: EncodeState): Enc
     const descriptor = Object.getOwnPropertyDescriptor(target, key)
     if (descriptor && !('value' in descriptor)) {
       if (typeof descriptor.get !== 'function') return { kind: 'undefined' }
+      // An accessor can mutate another object already visited in this preview.
+      state.entryCounts.clear()
       return encode(descriptor.get.call(target), state)
     }
     // Read through the object (not the descriptor) so Proxy-based reactive
