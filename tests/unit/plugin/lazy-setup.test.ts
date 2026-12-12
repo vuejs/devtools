@@ -226,6 +226,52 @@ it('detects visitComponentTree hooks installed by delayed setup before planning 
   expect(snapshot.nodes.map((node) => node.name)).toEqual(['Decorated', 'Decorated'])
 })
 
+it('only plans a full tree walk for visitors that accept the selected app', async () => {
+  const kit = createKit()
+  const first = createComponentTreeFixture(3).app
+  const second = createComponentTreeFixture(2).app
+  for (const app of [first, second])
+    kit.runtime.dispatch({ type: 'app:init', app, time: 1, version: '3.5.0', vueTypes: {} })
+
+  const visit = vi.fn()
+  await kit.plugins.register({ id: 'shared', app: second }, (api) => {
+    api.on.visitComponentTree(visit)
+  })
+  const fit = vi.spyOn(kit.runtime.components, 'fitSnapshot')
+  await kit.runtime.query({ type: 'components:treeSnapshot' })
+  await kit.runtime.query({ type: 'components:treeSnapshot', appId: 'app:0' })
+  expect(fit).not.toHaveBeenCalled()
+  expect(visit).not.toHaveBeenCalled()
+  expect(kit.runtime.hasPluginHook('visitComponentTree')).toBe(true)
+
+  await kit.runtime.query({ type: 'components:treeSnapshot', appId: 'app:1' })
+  expect(visit).toHaveBeenCalledTimes(2)
+  expect(fit).toHaveBeenCalledOnce()
+
+  const later = vi.fn()
+  await kit.plugins.register({ id: 'shared', app: first }, (api) => {
+    api.on.visitComponentTree(later)
+  })
+  await kit.runtime.query({ type: 'components:treeSnapshot' })
+  expect(later).toHaveBeenCalledTimes(3)
+  expect(visit).toHaveBeenCalledTimes(2)
+})
+
+it('keeps unscoped and explicitly global visitors active across apps', async () => {
+  const kit = createKit()
+  const { app } = createComponentTreeFixture(2)
+  kit.runtime.dispatch({ type: 'app:init', app, time: 1, version: '3.5.0', vueTypes: {} })
+  for (const descriptor of [{ id: 'unscoped' }, { id: 'global', app: {}, disableAppScope: true }]) {
+    const visit = vi.fn()
+    const adapter = await kit.plugins.register(descriptor, (api) => {
+      api.on.visitComponentTree(visit)
+    })
+    await kit.runtime.query({ type: 'components:treeSnapshot', appId: 'app:0' })
+    expect(visit).toHaveBeenCalledTimes(2)
+    adapter.clearHooks()
+  }
+})
+
 it('allows setup API requests and public typed/custom reentry across await boundaries', async () => {
   const kit = createKit()
   const { app, instances } = createComponentTreeFixture(1)

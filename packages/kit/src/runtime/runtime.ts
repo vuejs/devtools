@@ -63,9 +63,9 @@ export interface DevtoolsRuntime extends RuntimeRequests {
   ): () => void
   setPluginHookRunner(
     runner: ((key: string, payload: unknown, pluginId?: string) => Promise<void>) | undefined,
-    hasHook?: (key: string) => boolean,
+    hasHook?: (key: string, app?: object) => boolean,
   ): void
-  hasPluginHook(key: string): boolean
+  hasPluginHook(key: string, app?: object): boolean
   callPluginHook(key: string, payload: unknown, pluginId?: string): Promise<void>
   subscribe(type: '*', handler: RuntimeEventHandler): () => void
   subscribe<Type extends RuntimeDomainEventType>(
@@ -95,7 +95,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
   const scheduler = createRuntimeScheduler()
   let timeline: RuntimeTimelineController | undefined
   let highlight: ReturnType<typeof createComponentUpdateHighlight> | undefined
-  let hasPluginHook: ((key: string) => boolean) | undefined
+  let hasPluginHook: ((key: string, app?: object) => boolean) | undefined
   let pluginHookRunner:
     | ((key: string, payload: unknown, pluginId?: string) => Promise<void>)
     | undefined
@@ -343,8 +343,8 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
       pluginHookRunner = runner
       hasPluginHook = hasHook
     },
-    hasPluginHook(key) {
-      return !!pluginHookRunner && (hasPluginHook?.(key) ?? true)
+    hasPluginHook(key, app) {
+      return !!pluginHookRunner && (hasPluginHook?.(key, app) ?? true)
     },
     async callPluginHook(key, payload, pluginId) {
       await pluginHookRunner?.(key, payload, pluginId)
