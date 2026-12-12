@@ -350,6 +350,10 @@ describe('components added outside the expanded tree', () => {
     const tree = await mountList()
     tree.count.value = 3
     await nextTick()
+    await runtime!.command({
+      type: 'timeline:setPageOpen',
+      payload: { clientId: 'list', revision: 1, open: true },
+    })
     const events: unknown[] = []
     runtime!.subscribe('timeline:eventAdded', (event) => events.push(event))
 
