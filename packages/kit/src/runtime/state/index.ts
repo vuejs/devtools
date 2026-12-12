@@ -116,6 +116,7 @@ export class ComponentStateCollector {
     componentId: ComponentId,
     maxEntries = this.budget.state.maxEntries,
     maxPreviewEntries = maxEntries,
+    includeReactivityGraph = true,
   ): ComponentStateSnapshotMessage | undefined {
     const record = this.registry.getComponent(componentId)
     if (!record) return
@@ -123,9 +124,10 @@ export class ComponentStateCollector {
     const version = this.versions.get(componentId) ?? this.invalidate(componentId)
     const instance = record.instance
     const app = this.registry.getApp(record.appId)
-    const reactivityGraph = supportsReactivityGraphVueVersion(app?.version)
-      ? this.collectReactivityGraph(instance)
-      : undefined
+    const reactivityGraph =
+      includeReactivityGraph && supportsReactivityGraphVueVersion(app?.version)
+        ? this.collectReactivityGraph(instance)
+        : undefined
     const entries = normalizeMaxEntries(maxEntries, this.budget.state.maxEntries)
     const previewEntries = normalizeMaxEntries(maxPreviewEntries, entries)
     const scope = this.beginStateScope(stateScopeKey(componentId))
