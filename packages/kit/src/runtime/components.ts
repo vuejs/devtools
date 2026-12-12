@@ -4,6 +4,7 @@ import type { AppId, ComponentId, InstanceRef, RuntimeEvent } from './types'
 import type { RuntimeBudget } from './budget'
 import type { AppRecord, ComponentRecord, ComponentSnapshot, RuntimeRegistry } from './registry'
 import { ComponentDomOrderCache, type WalkedComponentChild } from './registry'
+import { createComponentSnapshot } from './component-snapshot'
 import { isVaporInstance } from './vapor'
 
 interface ComponentExpansion {
@@ -148,8 +149,7 @@ export class ComponentTreeStore {
           ? (record) => {
               // Child counts can shrink while upserting hidden children. Excluding
               // them and the envelope gives a lower bound, never a false overflow.
-              const node = this.toSnapshot(record)
-              bytes += measureRuntimeMessageBytes({ ...node, childCount: undefined })
+              bytes += measureRuntimeMessageBytes(this.toSnapshot(record, false))
               exceeded = bytes > maxMessageBytes
               if (exceeded) overflowDepth = this.registry.getComponentDepth(record)
               return !exceeded
@@ -493,7 +493,7 @@ export class ComponentTreeStore {
     if (!refreshed && ids.length < 2) return []
 
     const sort = () => [...ids].sort((a, b) => compareComponentOrder(nodes.get(a), nodes.get(b)))
-    const before = sort()
+    let before: ComponentId[] | undefined
     const patches: ComponentTreePatch[] = []
     const cache = new ComponentDomOrderCache()
     for (const id of ids) {
@@ -503,13 +503,20 @@ export class ComponentTreeStore {
       this.registry.refreshDomOrder(child, cache)
       // A parent's render only moves its children. Their other fields change through
       // their own events, so compare position only instead of rebuilding each snapshot.
+      const moved = !isEqualNumberLists(node.domOrder, child.domOrder)
+      if (!moved && node.renderKey === child.renderKey) continue
       const changes: Partial<ComponentSnapshot> = {}
-      if (!isEqualNumberLists(node.domOrder, child.domOrder)) changes.domOrder = child.domOrder
+      if (moved) {
+        // Capture the original order just before the first position changes.
+        // Render keys alone do not affect compareComponentOrder.
+        before ??= sort()
+        changes.domOrder = child.domOrder
+      }
       if (node.renderKey !== child.renderKey) changes.renderKey = child.renderKey
-      if (!Object.keys(changes).length) continue
       nodes.set(id, { ...node, ...changes })
       patches.push({ op: 'update', id, changes })
     }
+    if (!before) return patches
     const after = sort()
     if (after.some((id, index) => id !== before[index])) {
       patches.push({ op: 'reorder', parentId: parent.id, children: after })
@@ -610,15 +617,20 @@ export class ComponentTreeStore {
 
     visit(undefined)
 
+    // Normally every node is reachable. Only index the result for detached nodes.
+    if (ordered.length === nodes.size) return ordered
+    const visited = new Set(ordered)
     for (const node of nodes.values()) {
-      if (!ordered.includes(node)) ordered.push(node)
+      if (!visited.has(node)) ordered.push(node)
     }
 
     return ordered
   }
 
-  private toSnapshot(record: ComponentRecord): ComponentSnapshot {
-    const snapshot = this.registry.toComponentSnapshot(record)
+  private toSnapshot(record: ComponentRecord, countChildren = true): ComponentSnapshot {
+    const snapshot = countChildren
+      ? this.registry.toComponentSnapshot(record)
+      : createComponentSnapshot(record)
     if (!this.includePerfMetrics) return snapshot
     if (record.lastMountMs != null) snapshot.lastMountMs = record.lastMountMs
     if (record.lastUpdateMs != null) snapshot.lastUpdateMs = record.lastUpdateMs
@@ -771,9 +783,11 @@ function compareComponentOrder(
 }
 
 function compareIndexLists(previous: number[], next: number[]): number {
-  if (!previous.length || !next.length) return 0
-  if (previous[0] === next[0]) return compareIndexLists(previous.slice(1), next.slice(1))
-  return previous[0] - next[0]
+  const length = Math.min(previous.length, next.length)
+  for (let i = 0; i < length; i++) {
+    if (previous[i] !== next[i]) return previous[i]! - next[i]!
+  }
+  return 0
 }
 
 function isEqualTags(
@@ -785,6 +799,11 @@ function isEqualTags(
 }
 
 function isEqualNumberLists(previous: number[] | undefined, next: number[] | undefined): boolean {
-  if (!previous?.length && !next?.length) return true
-  return JSON.stringify(previous ?? []) === JSON.stringify(next ?? [])
+  if (previous === next) return true
+  if (!previous?.length || !next?.length) return !previous?.length && !next?.length
+  if (previous.length !== next.length) return false
+  for (let i = 0; i < previous.length; i++) {
+    if (previous[i] !== next[i]) return false
+  }
+  return true
 }
