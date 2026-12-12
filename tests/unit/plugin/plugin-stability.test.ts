@@ -23,6 +23,38 @@ describe('plugin API stability', () => {
     return created
   }
 
+  it('skips unrelated adapters and checks registrations in dispatch order', async () => {
+    kit = createKit()
+    const events: string[] = []
+    const unused = await kit.plugins.register({ id: 'unused' }, (api) => {
+      api.on.inspectComponent(() => {})
+    })
+    const dispatch = vi.spyOn(unused, 'callHook')
+    let addLater: () => void = () => {}
+    await kit.plugins.register({ id: 'first' }, (api) => {
+      api.on.visitComponentTree(() => {
+        events.push('first')
+        addLater()
+      })
+    })
+    const later = await kit.plugins.register({ id: 'later' }, (api) => {
+      addLater = () =>
+        api.on.visitComponentTree(async () => {
+          await Promise.resolve()
+          events.push('later')
+        })
+    })
+
+    await kit.plugins.callHook('visitComponentTree', {})
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(events).toEqual(['first', 'later'])
+
+    later.clearHooks()
+    addLater = () => {}
+    await kit.plugins.callHook('visitComponentTree', {})
+    expect(events).toEqual(['first', 'later', 'first'])
+  })
+
   describe('hook error isolation', () => {
     it('keeps other plugins working when one hook handler throws', async () => {
       kit = createKit()
