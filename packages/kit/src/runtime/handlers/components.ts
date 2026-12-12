@@ -106,7 +106,9 @@ export function registerComponentHandlers(
     const options = readStatePageOptions(query.payload)
     if (options) {
       if (!record) return
-      const initial = options.snapshotId
+      // Only legacy visitors need a preview of every section before paging.
+      const skipInitialSnapshot = options.snapshotId || !runtime.hasPluginHook('inspectComponent')
+      const initial = skipInitialSnapshot
         ? undefined
         : runtime.componentState.snapshot(componentId, 50, 30)!
       const legacy = initial ? await readInspectComponentEntries(runtime, record, initial) : []
@@ -116,6 +118,7 @@ export function registerComponentHandlers(
         componentId,
         legacy,
         initial,
+        readBoolean(query.payload, 'includeReactivityGraph') !== false,
       )
     }
     const maxPreviewEntries = readNumber(query.payload, 'maxPreviewEntries')
