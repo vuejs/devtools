@@ -1,4 +1,5 @@
 import type { RuntimeBudget, RuntimeDomainEvent, RuntimePerformanceMonitor } from '../runtime'
+import { yieldToMain } from '../runtime/yield'
 import { toDevtoolsRpcEvent, type DevtoolsRpcEvent } from './types'
 
 interface SerializedEvent {
@@ -40,7 +41,9 @@ export function createRuntimeEventBuffer(
   // Keyed events coalesce, so only events without a key can grow the buffer without bound.
   const unkeyedEntries: BufferedRuntimeEvent[] = []
   const timelineEventTimes: number[] = []
-  const timelineLimits = new Map<string, { dropped: number; coalesced: number }>()
+  let generation = 0
+  let running: Promise<void> | undefined
+  let timelineLimits = new Map<string, { dropped: number; coalesced: number }>()
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let backpressurePaused = false
 
@@ -90,7 +93,17 @@ export function createRuntimeEventBuffer(
     scheduleFlush()
   }
 
-  async function flush(): Promise<void> {
+  function flush(): Promise<void> {
+    // A new burst must never overtake an earlier, partially serialized tree.
+    if (running) return running.then(flush, flush)
+    const current = generation
+    running = flushBatch(current).finally(() => {
+      if (current === generation) running = undefined
+    })
+    return running
+  }
+
+  async function flushBatch(current: number): Promise<void> {
     if (flushTimer) clearTimeout(flushTimer)
     flushTimer = undefined
     if (!entries.length && !timelineLimits.size) {
@@ -98,6 +111,8 @@ export function createRuntimeEventBuffer(
       return
     }
 
+    const countsByLayer = timelineLimits
+    timelineLimits = new Map()
     const events: DevtoolsRpcEvent[] = []
     for (const entry of entries) if (!entry.dropped) events.push(entry.event)
     entries.length = 0
@@ -106,23 +121,20 @@ export function createRuntimeEventBuffer(
     updateMetrics()
     setBackpressurePaused(false)
 
-    // Serializing can drop oversized Timeline events, so report limits afterwards.
-    const serialized = serializeEvents(events)
-    const limits: DevtoolsRpcEvent[] = []
-    for (const [layerId, counts] of timelineLimits) {
-      limits.push({
-        type: 'timeline:eventsLimited',
-        time: Date.now(),
-        layerId,
-        dropped: counts.dropped,
-        coalesced: counts.coalesced,
-      })
+    const slice = { started: performance.now(), count: 0 }
+    const work = serializeBatch(events, countsByLayer, slice)
+    let step = work.next()
+    while (!step.done) {
+      await yieldToMain()
+      if (current !== generation) return
+      slice.started = performance.now()
+      step = work.next()
     }
-    timelineLimits.clear()
-    const batches = packBatches([...serializeEvents(limits), ...serialized])
+    const batches = packBatches(step.value)
     const results = await Promise.allSettled(
       batches.map((batch) => options.emit(`[${batch.parts.join(',')}]`)),
     )
+    if (current !== generation) return
     let emitted = 0
     for (let index = 0; index < results.length; index++) {
       const batch = batches[index]!
@@ -139,15 +151,43 @@ export function createRuntimeEventBuffer(
     if (entries.length || timelineLimits.size) scheduleFlush()
   }
 
+  function* serializeBatch(
+    events: DevtoolsRpcEvent[],
+    countsByLayer: typeof timelineLimits,
+    slice: SerializationSlice,
+  ): Generator<void, SerializedEvent[]> {
+    // Serializing can drop oversized Timeline events, so report limits afterwards.
+    const serialized = yield* serializeEvents(events, countsByLayer, slice)
+    if (!countsByLayer.size) return serialized
+    const limits: DevtoolsRpcEvent[] = []
+    for (const [layerId, counts] of countsByLayer) {
+      limits.push({
+        type: 'timeline:eventsLimited',
+        time: Date.now(),
+        layerId,
+        dropped: counts.dropped,
+        coalesced: counts.coalesced,
+      })
+    }
+    const reports = yield* serializeEvents(limits, countsByLayer, slice)
+    return [...reports, ...serialized]
+  }
+
   // Serializes every event once. A tree event that does not fit in one message is
   // split between its patches, which still apply in order.
-  function serializeEvents(events: DevtoolsRpcEvent[]): SerializedEvent[] {
+  function* serializeEvents(
+    events: DevtoolsRpcEvent[],
+    countsByLayer: typeof timelineLimits,
+    slice: SerializationSlice,
+  ): Generator<void, SerializedEvent[]> {
+    const serialized: SerializedEvent[] = []
     // Two bytes are left for the brackets of the batch array.
     const maxBytes = options.budget.transport.maxMessageBytes - 2
-    const serialized: SerializedEvent[] = []
     for (const event of events) {
+      if (shouldYield(slice)) yield
       if (event.type === 'components:treePatched' && event.patches?.length) {
-        for (const chunk of serializeTreeEvent(event, maxBytes)) {
+        const chunks = yield* serializeTreeEvent(event, maxBytes, slice)
+        for (const chunk of chunks) {
           if (chunk.json === undefined) options.performance.recordDropped()
           else serialized.push({ json: chunk.json, bytes: chunk.bytes, event })
         }
@@ -158,7 +198,8 @@ export function createRuntimeEventBuffer(
       const bytes = json === undefined ? Number.POSITIVE_INFINITY : measureUtf8Bytes(json)
       if (json === undefined || bytes > maxBytes) {
         options.performance.recordDropped()
-        if (event.type === 'timeline:eventAdded') recordTimelineLimit(event, 'dropped')
+        if (event.type === 'timeline:eventAdded')
+          recordTimelineLimit(event, 'dropped', countsByLayer)
         continue
       }
       serialized.push({ json, bytes, event })
@@ -184,6 +225,8 @@ export function createRuntimeEventBuffer(
   }
 
   function clear(): void {
+    generation++
+    running = undefined
     if (flushTimer) clearTimeout(flushTimer)
     flushTimer = undefined
     entries.length = 0
@@ -215,11 +258,15 @@ export function createRuntimeEventBuffer(
     if (dropped.event.type === 'timeline:eventAdded') recordTimelineLimit(dropped.event, 'dropped')
   }
 
-  function recordTimelineLimit(event: DevtoolsRpcEvent, kind: 'dropped' | 'coalesced'): void {
+  function recordTimelineLimit(
+    event: DevtoolsRpcEvent,
+    kind: 'dropped' | 'coalesced',
+    limits = timelineLimits,
+  ): void {
     if (!event.layerId) return
-    const current = timelineLimits.get(event.layerId) ?? { dropped: 0, coalesced: 0 }
+    const current = limits.get(event.layerId) ?? { dropped: 0, coalesced: 0 }
     current[kind] += 1
-    timelineLimits.set(event.layerId, current)
+    limits.set(event.layerId, current)
   }
 
   function scheduleFlush(): void {
@@ -241,10 +288,21 @@ export function createRuntimeEventBuffer(
   return { clear, enqueue, flush }
 }
 
-function serializeTreeEvent(
+interface SerializationSlice {
+  started: number
+  count: number
+}
+
+// Sample the clock periodically, including inside a single coalesced tree event.
+function shouldYield(slice: SerializationSlice): boolean {
+  return ++slice.count % 64 === 0 && performance.now() - slice.started >= 4
+}
+
+function* serializeTreeEvent(
   event: DevtoolsRpcEvent,
   maxBytes: number,
-): Array<{ json?: string; bytes: number }> {
+  slice: SerializationSlice,
+): Generator<void, Array<{ json?: string; bytes: number }>> {
   const { patches, ...envelope } = event
   const head = `${stringify(envelope)!.slice(0, -1)},"patches":[`
   const tail = ']}'
@@ -261,6 +319,7 @@ function serializeTreeEvent(
   }
 
   for (const patch of patches!) {
+    if (shouldYield(slice)) yield
     const json = stringify(patch)
     const patchBytes = json === undefined ? Number.POSITIVE_INFINITY : measureUtf8Bytes(json)
     if (shellBytes + patchBytes > maxBytes) {
