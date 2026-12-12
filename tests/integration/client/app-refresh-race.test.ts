@@ -68,6 +68,32 @@ function tree(appId: string, name = appId) {
 }
 
 describe('app refresh races', () => {
+  it('loads the current tree on demand and refreshes it after leaving the page', async () => {
+    const client = module.useDevtoolsClient()
+    module.setComponentPageActive(false)
+    client.selectApp('a')
+    await flushPromises()
+    expect(requests).toHaveLength(0)
+    expect(client.connected.value).toBe(true)
+    module.setComponentPageActive(true)
+    await flushPromises()
+    expect(requests).toHaveLength(1)
+    requests[0]!.resolve(tree('a'))
+    await flushPromises()
+    expect(client.components.value[0]?.name).toBe('a')
+
+    module.setComponentPageActive(false)
+    client.selectApp('b')
+    await flushPromises()
+    expect(requests).toHaveLength(1)
+    module.setComponentPageActive(true)
+    await flushPromises()
+    expect(requests[1]?.appId).toBe('b')
+    requests[1]!.resolve(tree('b'))
+    await flushPromises()
+    expect(client.components.value[0]?.name).toBe('b')
+  })
+
   it('only enables unloaded collapse for the committed truncated snapshot', async () => {
     const c = module.useDevtoolsClient()
     c.selectApp('a')
