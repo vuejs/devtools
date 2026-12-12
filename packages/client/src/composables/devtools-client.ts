@@ -317,7 +317,8 @@ async function refreshData() {
       ? requestedAppId
       : appSnapshot.apps[0]?.id
     const [componentSnapshot, nextRouter, inspectorSnapshot] = await Promise.all([
-      client.query({ type: 'components:treeSnapshot', appId }),
+      // Defer wide levels to the existing 256-node expansion pages.
+      client.query({ type: 'components:treeSnapshot', appId, payload: { maxInitialNodes: 512 } }),
       fetchRouterSnapshot(client, appId),
       fetchInspectorsSnapshot(client, appId),
     ])
