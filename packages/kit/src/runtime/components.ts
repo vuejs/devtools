@@ -1,3 +1,10 @@
+import {
+  createTreeSlice,
+  readVisitorTree,
+  fitVisitorTree,
+  type VisitorNode,
+  type Checkpoint,
+} from './visitor-tree'
 import { measureRuntimeMessageBytes } from '../rpc/event-buffer'
 import type { ComponentTreePatch, ComponentTreePageMessage } from '../protocol'
 import type { AppId, ComponentId, InstanceRef, RuntimeEvent } from './types'
@@ -30,6 +37,7 @@ export interface ComponentTreePatchBatch {
 
 export class ComponentTreeStore {
   includePerfMetrics = false
+  private visitorRequests = new WeakMap<AppRecord, object>()
   private appVersions = new Map<AppId, number>()
   // Published snapshots only mutate childCount in place. Queued events serialize them at flush time.
   private nodesByApp = new Map<AppId, Map<ComponentId, ComponentSnapshot>>()
@@ -200,7 +208,140 @@ export class ComponentTreeStore {
     }
   }
 
-  fitSnapshot(snapshot: ComponentTreeSnapshot, maxMessageBytes: number): ComponentTreeSnapshot {
+  // Snapshot visitors can be asynchronous and may cause Vue to replace a
+  // branch themselves. Reconcile against live membership, retaining exactly
+  // one plugin result per instance for this request (never across queries).
+  async visitorSnapshot(
+    app: AppRecord,
+    maxBytes: number,
+    visit: (node: ComponentSnapshot, instance: InstanceRef) => Promise<void>,
+    watch: (invalidate: () => void) => () => void,
+  ): Promise<ComponentTreeSnapshot> {
+    const appId = app.id
+    const token = {}
+    const requests = this.visitorRequests
+    requests.set(app, token)
+    const decorated = new WeakMap<InstanceRef, ComponentSnapshot>()
+    const slice = createTreeSlice()
+    let changed = false
+    const stop = watch(() => {
+      changed = true
+    })
+    const retired = () => this.registry.getApp(appId) !== app || requests !== this.visitorRequests
+    const invalidated = () => changed || retired()
+    const empty = { appId, version: 0, nodes: [] }
+    try {
+      for (let attempt = 0; !retired(); attempt++) {
+        changed = false
+        // Don't starve a request during continuous mount/unmount activity.
+        const checkpoint = attempt < 2 ? slice : () => undefined
+        const entries = await readVisitorTree(
+          this.registry,
+          app,
+          this.budget.maxInitialDepth,
+          (record) => this.toSnapshot(record, false),
+          compareComponentOrder,
+          checkpoint,
+          invalidated,
+        )
+        if (invalidated()) continue
+        const snapshot: ComponentTreeSnapshot = {
+          appId,
+          version: this.getVersion(appId) + 1,
+          nodes: [],
+        }
+        for (const entry of entries) {
+          if (invalidated()) break
+          const instance = entry.record.instance
+          const previous = decorated.get(instance)
+          if (previous) {
+            previous.childCount = entry.node.childCount
+            previous.parentId = entry.node.parentId
+            previous.domOrder = entry.node.domOrder
+            entry.node = previous
+          } else {
+            // Plugin-owned tag mutations must not leak to the live registry.
+            if (entry.node.tags) entry.node.tags = entry.node.tags.slice()
+            decorated.set(instance, entry.node)
+            await visit(entry.node, instance)
+          }
+          snapshot.nodes.push(entry.node)
+          const pause = checkpoint()
+          if (pause) await pause
+        }
+        if (invalidated()) continue
+        const maxDepth = await this.fitSnapshot(snapshot, maxBytes, { entries, checkpoint })
+        if (invalidated()) continue
+
+        const nodes = new Map<ComponentId, ComponentSnapshot>()
+        const children = new Map<ComponentId | undefined, Set<ComponentId>>()
+        const expanded = new Set<ComponentId>()
+        const visible = new Set<ComponentId>()
+        const pending = new Map<ComponentId, Set<InstanceRef>>()
+        for (const { node, depth, children: branch, record } of entries) {
+          if (depth > maxDepth) continue
+          const id = record.id
+          nodes.set(id, node)
+          visible.add(id)
+          let siblings = children.get(record.parentId)
+          if (!siblings) children.set(record.parentId, (siblings = new Set()))
+          siblings.add(id)
+          if (depth < maxDepth) expanded.add(id)
+          else if (snapshot.truncated && branch.length) {
+            const instances = new Set<InstanceRef>()
+            for (const child of branch) {
+              instances.add(child.instance)
+              const pause = checkpoint()
+              if (pause) await pause
+            }
+            pending.set(id, instances)
+          }
+          const pause = checkpoint()
+          if (pause) await pause
+        }
+        if (invalidated()) continue
+        if (requests.get(app) !== token) return snapshot
+        // Publish all indexes together. A late reply must not undo another
+        // query's expansion state or recreate a disposed app.
+        this.clearPendingChildren(appId)
+        for (const [id, instances] of pending) {
+          this.pendingChildren.set(id, { appId, instances })
+          for (const instance of instances) this.pendingParents.set(instance, id)
+        }
+        this.nodesByApp.set(appId, nodes)
+        this.childrenByApp.set(appId, children)
+        this.visibleNodesByApp.set(appId, visible)
+        this.expandedNodesByApp.set(appId, expanded)
+        snapshot.version = this.getVersion(appId) + 1
+        this.appVersions.set(appId, snapshot.version)
+        return snapshot
+      }
+      return empty
+    } finally {
+      stop()
+      if (requests.get(app) === token) requests.delete(app)
+    }
+  }
+
+  fitSnapshot(snapshot: ComponentTreeSnapshot, maxMessageBytes: number): ComponentTreeSnapshot
+  fitSnapshot(
+    snapshot: ComponentTreeSnapshot,
+    maxMessageBytes: number,
+    draft: { entries: VisitorNode[]; checkpoint: Checkpoint },
+  ): Promise<number>
+  fitSnapshot(
+    snapshot: ComponentTreeSnapshot,
+    maxMessageBytes: number,
+    draft?: { entries: VisitorNode[]; checkpoint: Checkpoint },
+  ): ComponentTreeSnapshot | Promise<number> {
+    if (draft)
+      return fitVisitorTree(
+        snapshot,
+        draft.entries,
+        this.budget.maxInitialDepth,
+        maxMessageBytes,
+        draft.checkpoint,
+      )
     if (!snapshot.appId || measureRuntimeMessageBytes(snapshot) <= maxMessageBytes) return snapshot
     const appId = snapshot.appId
     snapshot.truncated = true
@@ -371,6 +512,7 @@ export class ComponentTreeStore {
   }
 
   resetTrackingCache(): void {
+    this.visitorRequests = new WeakMap()
     for (const id of this.expansions.keys()) this.deleteExpansion(id)
     this.appVersions.clear()
     this.nodesByApp.clear()
@@ -617,8 +759,8 @@ export class ComponentTreeStore {
     return ordered
   }
 
-  private toSnapshot(record: ComponentRecord): ComponentSnapshot {
-    const snapshot = this.registry.toComponentSnapshot(record)
+  private toSnapshot(record: ComponentRecord, countChildren = true): ComponentSnapshot {
+    const snapshot = this.registry.toComponentSnapshot(record, countChildren)
     if (!this.includePerfMetrics) return snapshot
     if (record.lastMountMs != null) snapshot.lastMountMs = record.lastMountMs
     if (record.lastUpdateMs != null) snapshot.lastUpdateMs = record.lastUpdateMs

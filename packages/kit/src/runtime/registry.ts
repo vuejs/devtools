@@ -118,16 +118,13 @@ export class ComponentDomOrderCache {
     let cached = this.parents.get(parent)
     if (!cached) {
       const indices = new Map<Node, number>()
-      const children = parent.childNodes
-      for (let index = 0; index < children.length; index++) {
-        indices.set(children[index]!, index)
-      }
-      cached = { indices, validPrefix: children.length }
+      // A wide, observed walk can fill this index incrementally as it advances.
+      cached = { indices, validPrefix: 0 }
       this.parents.set(parent, cached)
       this.observer?.observe(parent, { childList: true })
     }
     const index = cached.indices.get(node)
-    if (!this.observer) return index ?? -1
+    if (!this.observer && index !== undefined) return index
     if (index !== undefined && index < cached.validPrefix) {
       if (parent.childNodes[index] === node) return index
       cached.validPrefix = index
@@ -557,6 +554,39 @@ export class RuntimeRegistry {
     return children
   }
 
+  // A single VNode can contain tens of thousands of siblings. Keep the
+  // ordinary walker for component roots, Suspense, KeepAlive and Vapor.
+  async readSnapshotChildren(
+    record: ComponentRecord,
+    checkpoint: () => Promise<void> | undefined,
+  ): Promise<WalkedComponentChild[]> {
+    const instance = record.instance
+    const tree = readObjectProperty(instance, 'subTree')
+    if (
+      tree &&
+      !isVaporInstance(instance) &&
+      !isKeepAlive(instance) &&
+      !readObjectProperty(tree, 'component') &&
+      !readObjectProperty(tree, 'suspense')
+    ) {
+      const children = readUnknownProperty(tree, 'children')
+      if (Array.isArray(children) && children.length >= 256) {
+        const result: WalkedComponentChild[] = []
+        const tags: ComponentTreeNodeTag[] = []
+        for (const child of children) {
+          if (child && typeof child === 'object') {
+            for (const entry of getInternalInstanceChildrenFromVNode(child, tags))
+              result.push(entry)
+          }
+          const pause = checkpoint()
+          if (pause) await pause
+        }
+        return result
+      }
+    }
+    return this.getComponentChildren(record)
+  }
+
   refreshChild(
     parent: ComponentRecord,
     child: WalkedComponentChild,
@@ -609,7 +639,7 @@ export class RuntimeRegistry {
     }
   }
 
-  toComponentSnapshot(record: ComponentRecord): ComponentSnapshot {
+  toComponentSnapshot(record: ComponentRecord, countChildren = true): ComponentSnapshot {
     return {
       id: record.id,
       appId: record.appId,
@@ -624,7 +654,7 @@ export class RuntimeRegistry {
       consoleId: record.consoleId,
       autoOpen: record.autoOpen,
       updatedAt: record.updatedAt,
-      childCount: this.getComponentChildCount(record),
+      childCount: countChildren ? this.getComponentChildCount(record) : 0,
     }
   }
 }
