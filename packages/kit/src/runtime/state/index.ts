@@ -134,6 +134,7 @@ export class ComponentStateCollector {
     componentId: string,
     legacy: LegacyComponentStateEntry[] = [],
     initial?: ComponentStateSnapshotMessage,
+    includeReactivityGraph = true,
   ): ComponentStateSnapshotMessage {
     return this.pages.read(target, options, () => {
       const scope = initial
@@ -180,10 +181,12 @@ export class ComponentStateCollector {
       // Keep each section contiguous so byte trimming preserves the same field order.
       const order = new Map([...totals.keys()].map((id, index) => [id, index]))
       fields.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
-      const version = this.versions.get(componentId) ?? 0
+      const version = this.versions.get(componentId) ?? (record ? this.invalidate(componentId) : 0)
       const graph = initial
         ? initial.reactivityGraph
-        : record && supportsReactivityGraphVueVersion(this.registry.getApp(record.appId)?.version)
+        : record &&
+            includeReactivityGraph &&
+            supportsReactivityGraphVueVersion(this.registry.getApp(record.appId)?.version)
           ? this.collectReactivityGraph(record.instance)
           : undefined
       return {
