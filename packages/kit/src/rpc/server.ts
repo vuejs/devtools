@@ -10,6 +10,7 @@ import { markDevToolsClientConnected } from '../plugin/lifecycle'
 import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS, DEVTOOLS_RPC_QUERY } from './constants'
 import type { DevtoolsRpcChannel, DevtoolsRpcChannelHandle } from './channel'
 import type { DevtoolsRpcClientFunctions, DevtoolsRpcServerFunctions } from './types'
+import { createComponentEventFilter } from './component-events'
 import { createRuntimeEventBuffer, measureRuntimeMessageBytes } from './event-buffer'
 
 export interface DevtoolsRpcServer {
@@ -24,8 +25,10 @@ export interface DevtoolsRpcServer {
 }
 
 export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcServer {
+  const componentEvents = createComponentEventFilter(runtime)
   const functions: DevtoolsRpcServerFunctions = {
     async [DEVTOOLS_RPC_QUERY](query) {
+      componentEvents.observe(query)
       const result = await runtime.queryCustom(query)
       const bytes = measureRuntimeMessageBytes(result)
       if (bytes > runtime.budget.transport.maxMessageBytes) {
@@ -43,6 +46,7 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
   const connections = new Map<object, () => void>()
   let backpressurePaused = false
   const updateCollectionState = () => {
+    if (!connections.size) componentEvents.clear()
     runtime.setCollectionActive(connections.size > 0 && !backpressurePaused, connections.size)
   }
   const eventBuffer = createRuntimeEventBuffer({
@@ -63,7 +67,7 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
     },
   })
   const eventDisposer = runtime.subscribe('*', (event) => {
-    if (connections.size) eventBuffer.enqueue(event)
+    if (connections.size && componentEvents.accepts(event)) eventBuffer.enqueue(event)
   })
 
   return {
