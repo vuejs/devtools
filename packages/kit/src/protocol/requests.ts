@@ -46,7 +46,7 @@ export interface RuntimeQueryMap {
   }
   'plugins:snapshot': { payload: undefined; result: PluginsSnapshotMessage }
   'components:treeSnapshot': {
-    payload: { filter?: string } | undefined
+    payload: { filter?: string; maxInitialNodes?: number } | undefined
     result: ComponentTreeSnapshotMessage
   }
   'components:search': {

@@ -54,6 +54,7 @@ export function registerComponentHandlers(
     const snapshot = runtime.components.snapshot(
       query.appId,
       hasHooks ? Number.POSITIVE_INFINITY : maxBytes,
+      hasHooks ? undefined : readNumber(query.payload, 'maxInitialNodes'),
     )
     const filter = readString(query.payload, 'filter') ?? ''
     await applyVisitComponentTreeHooks(runtime, snapshot.nodes, filter)
