@@ -135,6 +135,10 @@ export class ComponentTreeStore {
     const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
     if (!app) return { appId, version: 0, nodes: [] }
 
+    return this.registry.withSnapshotChildren(() => this.collectSnapshot(app, maxMessageBytes))
+  }
+
+  private collectSnapshot(app: AppRecord, maxMessageBytes: number): ComponentTreeSnapshot {
     let maxDepth = this.budget.maxInitialDepth
     const time = Date.now()
     for (;;) {
