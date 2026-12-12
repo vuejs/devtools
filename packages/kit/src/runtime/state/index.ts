@@ -95,6 +95,19 @@ export class ComponentStateCollector {
     return version
   }
 
+  forgetVersion(componentId: ComponentId): void {
+    this.versions.delete(componentId)
+  }
+
+  forgetAppVersions(components: ReadonlyMap<ComponentId, unknown>): void {
+    // App teardown can arrive without individual remove events. Walk the
+    // smaller index so an uninspected app does not require a full traversal.
+    const ids = components.size < this.versions.size ? components.keys() : this.versions.keys()
+    for (const id of ids) {
+      if (components.has(id)) this.versions.delete(id)
+    }
+  }
+
   hasSnapshot(componentId: ComponentId): boolean {
     return this.handleScopes.includes(stateScopeKey(componentId))
   }
