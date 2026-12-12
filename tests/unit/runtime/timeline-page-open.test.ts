@@ -41,6 +41,53 @@ function measure(instance: object = fixture.instances[1]!, phase = 'render') {
   return recorded.mock.calls.length
 }
 
+describe('component events follow the Timeline page', () => {
+  it('skips registration while closed and still delivers raw emits', async () => {
+    const instance = fixture.instances[1]!
+    const send = () => installed.hook.emit('component:emit', fixture.app, instance, 'change', [])
+    const raw = vi.fn()
+    const events = vi.fn()
+    runtime.subscribe('component:emit', raw)
+    runtime.subscribe('timeline:eventAdded', events)
+    const ensure = vi.spyOn(runtime.registry, 'ensureComponentFromInstance')
+
+    send()
+    expect(ensure).not.toHaveBeenCalled()
+    expect(events).not.toHaveBeenCalled()
+    await setPageOpen('a', 1, true)
+    await setPageOpen('b', 2, true)
+    await setPageOpen('b', 1, false)
+    await setPageOpen('a', 2, false)
+    send()
+    expect(ensure).toHaveBeenCalledExactlyOnceWith(instance)
+    expect(events).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ layerId: 'component-event', title: 'change' }),
+    )
+
+    await setPageOpen('b', 3, false)
+    send()
+    expect(ensure).toHaveBeenCalledOnce()
+    expect(events).toHaveBeenCalledOnce()
+    expect(raw).toHaveBeenCalledTimes(3)
+    expect(runtime.performance.snapshot().droppedEvents).toBe(0)
+  })
+
+  it('keeps plugin events independent of page visibility', async () => {
+    const events = vi.fn()
+    runtime.subscribe('timeline:eventAdded', events)
+    await runtime.command({
+      type: 'timeline:addEvent',
+      payload: {
+        pluginId: 'custom',
+        options: { layerId: 'custom', event: { time: 1, title: 'change' } },
+      },
+    })
+    expect(events).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ layerId: 'custom', title: 'change' }),
+    )
+  })
+})
+
 describe('performance recording follows the Timeline page', () => {
   it('records only while the page is open', async () => {
     const received = vi.fn()
