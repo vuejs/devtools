@@ -6,6 +6,7 @@ import { Pane, Splitpanes } from 'splitpanes'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { buildComponentTree } from '../composables/component-tree'
 import { useDevtoolsClient } from '../composables/devtools-client'
+import { graphPageOpen } from '../composables/devtools-state'
 
 interface GraphPageAction {
   icon: string
@@ -109,6 +110,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 onMounted(() => {
+  graphPageOpen.value = true
   observer = new ResizeObserver(([entry]) => {
     horizontal.value = entry.contentRect.width < 760
   })
@@ -117,6 +119,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  graphPageOpen.value = false
   observer?.disconnect()
   window.removeEventListener('keydown', handleGraphKeydown)
   if (componentInspecting.value) void cancelComponentInspection()
