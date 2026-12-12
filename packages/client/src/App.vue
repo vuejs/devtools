@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { DevtoolsTabId } from './types/tab'
-import { computed, onMounted, onUnmounted, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, watch, watchEffect } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import CommandPalette from './components/common/CommandPalette.vue'
 import SideNav from './components/nav/SideNav.vue'
 import { useDevtoolsCommands } from './composables/commands'
 import {
+  setComponentPageActive,
   startDevtoolsClient,
   stopDevtoolsClient,
   useDevtoolsClient,
@@ -33,6 +34,9 @@ const activeTab = computed<DevtoolsTabId>(() => {
   const tabId = route.meta.tabId
   return typeof tabId === 'string' ? (tabId as DevtoolsTabId) : 'components'
 })
+const treePage = computed(() => activeTab.value === 'components' || activeTab.value === 'graph')
+watch(treePage, setComponentPageActive, { immediate: true })
+
 const { mainTabs, systemTabs } = useDevtoolsTabs(activeTab)
 const commandTabs = computed(() => [...mainTabs.value, ...systemTabs.value])
 const commands = useDevtoolsCommands({ tabs: commandTabs })

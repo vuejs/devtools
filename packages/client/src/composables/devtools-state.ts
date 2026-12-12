@@ -67,11 +67,15 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
 
   function resetComponentStateRequests() {
     stateContextVersion++
+    stateMutations.clear()
+    componentStateMaxEntries.value = undefined
+    discardComponentStateRead()
+  }
+
+  function discardComponentStateRead() {
     stateRequestSeed++
     pendingStateRequest = undefined
-    stateMutations.clear()
     componentState.value = undefined
-    componentStateMaxEntries.value = undefined
     componentStateLoading.value = false
     clearExpandedValues()
   }
@@ -599,6 +603,7 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
     expandedValues,
     inspectorInvalidations,
     fetchComponentState,
+    discardComponentStateRead,
     resetComponentStateRequests,
     fetchInspectorState,
     selectInspectorNode,
