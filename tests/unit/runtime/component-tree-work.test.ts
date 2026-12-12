@@ -5,7 +5,7 @@ import { createComponentTreeFixture, createKeepAliveFixture } from '../../fixtur
 
 const appId = 'app:0'
 
-it('counts children only when materializing nodes, not when estimating message size', async () => {
+it('skips child counts during byte estimation', async () => {
   const runtime = createDevtoolsRuntime()
   try {
     const { app } = createComponentTreeFixture(101, { branching: 100 })
@@ -26,7 +26,7 @@ it('counts children only when materializing nodes, not when estimating message s
   }
 })
 
-it('skips absent visitors and preserves visitor order when they are registered', async () => {
+it('only calls registered tree visitors, in order', async () => {
   const runtime = createDevtoolsRuntime()
   try {
     const { app } = createComponentTreeFixture(4)
@@ -40,20 +40,22 @@ it('skips absent visitors and preserves visitor order when they are registered',
       },
       () => enabled,
     )
-    const search = { type: 'components:search', appId, payload: { filter: 'Fixture' } } as const
+    const payload = { filter: 'Fixture' }
+    const search = { type: 'components:search', appId, payload } as const
     await runtime.query({ type: 'components:treeSnapshot', appId })
     await runtime.query(search)
     assert.deepEqual(visited, [])
     enabled = true
     const snapshot = await runtime.query({ type: 'components:treeSnapshot', appId })
     const results = await runtime.query(search)
-    assert.deepEqual(visited, [...snapshot.nodes, ...results.nodes].map((node) => node.id))
+    const expected = [...snapshot.nodes, ...results.nodes].map((node) => node.id)
+    assert.deepEqual(visited, expected)
   } finally {
     runtime.dispose()
   }
 })
 
-it('keeps detached nodes after the connected tree in original insertion order', () => {
+it('appends detached nodes in insertion order', () => {
   const runtime = createDevtoolsRuntime()
   try {
     const { app } = createComponentTreeFixture(5)
@@ -62,16 +64,15 @@ it('keeps detached nodes after the connected tree in original insertion order', 
     records[1]!.parentId = 'missing'
     records[3]!.parentId = 'missing'
     runtime.registry.refreshComponentTree = () => records
-    assert.deepEqual(
-      runtime.components.snapshot(appId).nodes.map((node) => node.id),
-      ['app:0:root', 'app:0:2', 'app:0:4', 'app:0:1', 'app:0:3'],
-    )
+    const { nodes } = runtime.components.snapshot(appId)
+    const ids = nodes.map((node) => node.id)
+    assert.deepEqual(ids, ['app:0:root', 'app:0:2', 'app:0:4', 'app:0:1', 'app:0:3'])
   } finally {
     runtime.dispose()
   }
 })
 
-it('preserves suspense tags and counts cached KeepAlive children only once', () => {
+it('preserves Suspense tags and deduplicates KeepAlive children', () => {
   const runtime = createDevtoolsRuntime()
   try {
     const { app, active } = createKeepAliveFixture()
@@ -90,7 +91,7 @@ it('preserves suspense tags and counts cached KeepAlive children only once', () 
   }
 })
 
-it('keeps key-only patches and detects a later position change in the same update', async () => {
+it('keeps key patches before a sibling moves', async () => {
   const runtime = createDevtoolsRuntime()
   try {
     const { app } = createComponentTreeFixture(4)
@@ -112,9 +113,8 @@ it('keeps key-only patches and detects a later position change in the same updat
       await runtime.scheduler.flush()
     }
     await update(2)
-    assert.deepEqual(patches.splice(0), [
-      { op: 'update', id: 'app:0:1', changes: { renderKey: 'first' } },
-    ])
+    const first = { op: 'update', id: 'app:0:1', changes: { renderKey: 'first' } }
+    assert.deepEqual(patches.splice(0), [first])
     move = true
     await update(3)
     assert.deepEqual(patches, [
