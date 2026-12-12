@@ -150,6 +150,7 @@ export class RuntimeRegistry {
   private appIdSeed = 0
   private appByRef = new WeakMap<AppRef, AppRecord>()
   private apps = new Map<AppId, AppRecord>()
+  private snapshotChildren?: Map<InstanceRef, WalkedComponentChild[]>
   private componentIds = new WeakMap<InstanceRef, ComponentId>()
   private retiredApps = new WeakSet<AppRef>()
   // Children reported by `component:added` under a Vapor parent. A Vapor block only
@@ -429,7 +430,28 @@ export class RuntimeRegistry {
   // reported child the block does not reach. A deactivated kept-alive child is left
   // to the KeepAlive cache walk; only its own flag is checked, so descendants of a
   // cached component stay in the tree.
+  // Only share walks during synchronous tree construction. A later request or
+  // plugin hook must see the live children, even if no update event was sent.
+  withSnapshotChildren<T>(read: () => T): T {
+    const previous = this.snapshotChildren
+    this.snapshotChildren = new Map()
+    try {
+      return read()
+    } finally {
+      this.snapshotChildren = previous
+    }
+  }
+
   getInstanceChildren(instance: InstanceRef): WalkedComponentChild[] {
+    const cache = this.snapshotChildren
+    const cached = cache?.get(instance)
+    if (cached) return cached
+    const children = this.readInstanceChildren(instance)
+    if (children.length) cache?.set(instance, children)
+    return children
+  }
+
+  private readInstanceChildren(instance: InstanceRef): WalkedComponentChild[] {
     const children = getInternalInstanceChildren(instance)
     const tracked = isVaporInstance(instance) ? this.vaporChildren.get(instance) : undefined
     if (!tracked?.size) return children
@@ -549,10 +571,12 @@ export class RuntimeRegistry {
   getComponentChildren(record: ComponentRecord): WalkedComponentChild[] {
     const children = this.getInstanceChildren(record.instance)
     if (isKeepAlive(record.instance)) {
+      const all = children.slice()
       const active = new Set(children.map((child) => child.instance))
       for (const instance of getKeepAliveCachedInstances(record.instance)) {
-        if (!active.has(instance)) children.push({ instance, inactive: true })
+        if (!active.has(instance)) all.push({ instance, inactive: true })
       }
+      return all
     }
     return children
   }
