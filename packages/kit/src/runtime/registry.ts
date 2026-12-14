@@ -64,6 +64,7 @@ export type { AppSnapshot, ComponentTreeNodeTag } from '../protocol/messages'
 export type ComponentSnapshot = ComponentTreeNodeSnapshot
 
 interface ComponentRecordOverrides {
+  isDetached?: boolean
   // Vapor `v-for` keys live on the enclosing `ForBlock`, not on the instance.
   renderKey?: unknown
   inactive?: boolean
@@ -282,9 +283,11 @@ export class RuntimeRegistry {
     const id =
       this.getComponentId(instance) ??
       createComponentId(appId, forcedUid ?? readUid(instance) ?? app.components.size)
-    this.componentIds.set(instance, id)
+    if (!overrides.isDetached) this.componentIds.set(instance, id)
 
     const existing = app.components.get(id)
+    // A superseded walk may finish for its caller but must not rewind live records.
+    if (overrides.isDetached && existing) return existing
     if (existing) {
       existing.parentId = parentId
       existing.name = readComponentName(instance)
@@ -324,7 +327,7 @@ export class RuntimeRegistry {
       updatedAt: time,
     }
 
-    app.components.set(id, record)
+    if (!overrides.isDetached) app.components.set(id, record)
     return record
   }
 
@@ -603,6 +606,7 @@ export class RuntimeRegistry {
   async readSnapshotChildren(
     record: ComponentRecord,
     checkpoint: () => Promise<void> | undefined,
+    invalidated: () => boolean,
   ): Promise<WalkedComponentChild[]> {
     const instance = record.instance
     const tree = readObjectProperty(instance, 'subTree')
@@ -620,7 +624,10 @@ export class RuntimeRegistry {
         for (const child of children) {
           if (child && typeof child === 'object') collectVNodeChildren(child, tags, result)
           const pause = checkpoint()
-          if (pause) await pause
+          if (pause) {
+            await pause
+            if (invalidated()) break
+          }
         }
         return result
       }

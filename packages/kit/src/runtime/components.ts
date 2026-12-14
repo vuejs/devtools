@@ -38,7 +38,7 @@ export interface ComponentTreePatchBatch {
 
 export class ComponentTreeStore {
   includePerfMetrics = false
-  private visitorRequests = new WeakMap<AppRecord, object>()
+  private visitorRequests = new Map<AppId, { seen: Set<InstanceRef>; isDirty: boolean }>()
   private appVersions = new Map<AppId, number>()
   // Published snapshots only mutate childCount in place. Queued events serialize them at flush time.
   private nodesByApp = new Map<AppId, Map<ComponentId, ComponentSnapshot>>()
@@ -161,6 +161,7 @@ export class ComponentTreeStore {
     const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
     if (!app) return { appId, version: 0, nodes: [] }
 
+    this.visitorRequests.delete(app.id)
     return this.registry.withSnapshotChildren(() =>
       this.collectSnapshot(app, maxMessageBytes, maxInitialNodes),
     )
@@ -251,6 +252,16 @@ export class ComponentTreeStore {
     }
   }
 
+  // A pause can hide any change. A render matters only after this walk has read it.
+  invalidateVisitorSnapshot(appId?: AppId, instance?: InstanceRef): void {
+    if (appId === undefined) {
+      for (const request of this.visitorRequests.values()) request.isDirty = true
+      return
+    }
+    const request = this.visitorRequests.get(appId)
+    if (request && (!instance || request.seen.has(instance))) request.isDirty = true
+  }
+
   // Snapshot visitors can be asynchronous and may cause Vue to replace a
   // branch themselves. Reconcile against live membership, retaining exactly
   // one plugin result per instance for this request (never across queries).
@@ -261,67 +272,85 @@ export class ComponentTreeStore {
     watch: (invalidate: () => void) => () => void,
   ): Promise<ComponentTreeSnapshot> {
     const appId = app.id
-    const token = {}
+    const token = { seen: new Set<InstanceRef>(), isDirty: false }
     const requests = this.visitorRequests
-    requests.set(app, token)
-    const decorated = new WeakMap<InstanceRef, ComponentSnapshot>()
+    requests.set(appId, token)
+    const isCurrent = () => requests.get(appId) === token
+    const decorated = new WeakMap<
+      InstanceRef,
+      { raw: ComponentSnapshot; visited: ComponentSnapshot }
+    >()
     const slice = createTreeSlice()
-    let changed = false
     const stop = watch(() => {
-      changed = true
+      token.isDirty = true
     })
     const retired = () => this.registry.getApp(appId) !== app || requests !== this.visitorRequests
-    const invalidated = () => changed || retired()
     const empty = { appId, version: 0, nodes: [] }
     try {
-      for (let attempt = 0; !retired(); attempt++) {
-        changed = false
-        // Don't starve a request during continuous mount/unmount activity.
-        const checkpoint = attempt < 2 ? slice : () => undefined
+      for (let attempt = 0; attempt <= 2 && !retired(); attempt++) {
+        token.isDirty = false
+        token.seen.clear()
+        // Take the final native snapshot synchronously. An async hook can still
+        // mutate the tree, in which case only the caller gets that point-in-time result.
+        const isFallback = attempt === 2
+        const invalidated = () => retired() || (!isFallback && token.isDirty)
+        const checkpoint = isFallback ? () => undefined : slice
         const entries = await readVisitorTree(
           this.registry,
           app,
           this.budget.maxInitialDepth,
           (record) => this.toSnapshot(record, false),
           compareComponentOrder,
-          checkpoint,
+          token.seen,
+          isCurrent,
           invalidated,
+          isFallback ? undefined : slice,
         )
         if (invalidated()) continue
-        const snapshot: ComponentTreeSnapshot = {
-          appId,
-          version: this.getVersion(appId) + 1,
-          nodes: [],
-        }
+        const visitedNodes: ComponentSnapshot[] = []
         for (const entry of entries) {
           if (invalidated()) break
           const instance = entry.record.instance
           const previous = decorated.get(instance)
           if (previous) {
-            previous.childCount = entry.node.childCount
-            previous.parentId = entry.node.parentId
-            previous.domOrder = entry.node.domOrder
-            entry.node = previous
+            // Reapply only plugin edits to the newly read native fields.
+            Object.assign(entry.node, diffComponentSnapshot(previous.raw, previous.visited))
           } else {
-            // Plugin-owned tag mutations must not leak to the live registry.
-            if (entry.node.tags) entry.node.tags = entry.node.tags.slice()
-            decorated.set(instance, entry.node)
-            await visit(entry.node, instance)
+            const raw = entry.node
+            const visited = {
+              ...raw,
+              tags: raw.tags?.map((tag) => ({ ...tag })),
+              domOrder: raw.domOrder?.slice(),
+            }
+            await visit(visited, instance)
+            decorated.set(instance, { raw, visited })
+            entry.node = visited
+            if (invalidated()) break
           }
-          snapshot.nodes.push(entry.node)
+          visitedNodes.push(entry.node)
           const pause = checkpoint()
           if (pause) await pause
         }
         if (invalidated()) continue
-        const maxDepth = await this.fitSnapshot(snapshot, maxBytes, { entries, checkpoint })
+        const snapshot: ComponentTreeSnapshot = {
+          appId,
+          version: this.getVersion(appId) + 1,
+          nodes: visitedNodes,
+        }
+        const maxDepth = await this.fitSnapshot(snapshot, maxBytes, {
+          entries,
+          checkpoint,
+          invalidated,
+        })
         if (invalidated()) continue
+        if (!isCurrent() || token.isDirty) return snapshot
 
         const nodes = new Map<ComponentId, ComponentSnapshot>()
         const children = new Map<ComponentId | undefined, Set<ComponentId>>()
         const expanded = new Set<ComponentId>()
         const visible = new Set<ComponentId>()
         const pending = new Map<ComponentId, Set<InstanceRef>>()
-        for (const { node, depth, children: branch, record } of entries) {
+        indexing: for (const { node, depth, children: branch, record } of entries) {
           if (depth > maxDepth) continue
           const id = record.id
           nodes.set(id, node)
@@ -335,15 +364,21 @@ export class ComponentTreeStore {
             for (const child of branch) {
               instances.add(child.instance)
               const pause = checkpoint()
-              if (pause) await pause
+              if (pause) {
+                await pause
+                if (invalidated() || !isCurrent()) break indexing
+              }
             }
             pending.set(id, instances)
           }
           const pause = checkpoint()
-          if (pause) await pause
+          if (pause) {
+            await pause
+            if (invalidated() || !isCurrent()) break
+          }
         }
         if (invalidated()) continue
-        if (requests.get(app) !== token) return snapshot
+        if (!isCurrent() || token.isDirty) return snapshot
         // Publish all indexes together. A late reply must not undo another
         // query's expansion state or recreate a disposed app.
         this.clearPendingChildren(appId)
@@ -355,14 +390,18 @@ export class ComponentTreeStore {
         this.childrenByApp.set(appId, children)
         this.visibleNodesByApp.set(appId, visible)
         this.expandedNodesByApp.set(appId, expanded)
+        const measuredVersion = snapshot.version
         snapshot.version = this.getVersion(appId) + 1
         this.appVersions.set(appId, snapshot.version)
+        // Other patches may have advanced the version while measuring/indexing.
+        if (String(snapshot.version).length > String(measuredVersion).length)
+          return this.fitSnapshot(snapshot, maxBytes)
         return snapshot
       }
       return empty
     } finally {
       stop()
-      if (requests.get(app) === token) requests.delete(app)
+      if (isCurrent()) requests.delete(appId)
     }
   }
 
@@ -370,12 +409,12 @@ export class ComponentTreeStore {
   fitSnapshot(
     snapshot: ComponentTreeSnapshot,
     maxMessageBytes: number,
-    draft: { entries: VisitorNode[]; checkpoint: Checkpoint },
+    draft: { entries: VisitorNode[]; checkpoint: Checkpoint; invalidated: () => boolean },
   ): Promise<number>
   fitSnapshot(
     snapshot: ComponentTreeSnapshot,
     maxMessageBytes: number,
-    draft?: { entries: VisitorNode[]; checkpoint: Checkpoint },
+    draft?: { entries: VisitorNode[]; checkpoint: Checkpoint; invalidated: () => boolean },
   ): ComponentTreeSnapshot | Promise<number> {
     if (draft)
       return fitVisitorTree(
@@ -384,6 +423,7 @@ export class ComponentTreeStore {
         this.budget.maxInitialDepth,
         maxMessageBytes,
         draft.checkpoint,
+        draft.invalidated,
       )
     if (!snapshot.appId || measureRuntimeMessageBytes(snapshot) <= maxMessageBytes) return snapshot
     const appId = snapshot.appId
@@ -447,6 +487,7 @@ export class ComponentTreeStore {
     const record = this.registry.getComponent(componentId, appId)
     if (!record || this.registry.getComponentDepth(record) >= this.budget.maxExpandedDepth) return
 
+    this.visitorRequests.delete(appId)
     const visible = this.getVisibleNodes(appId)
     const expanded = this.getExpandedNodes(appId)
     expanded.add(componentId)
@@ -518,6 +559,7 @@ export class ComponentTreeStore {
       this.deleteExpansion(id!)
       return { nodes: [] }
     }
+    this.visitorRequests.delete(appId)
     this.getExpandedNodes(appId).add(componentId)
     expansion.touchedAt = now
     const nodes: ComponentSnapshot[] = []
@@ -565,7 +607,7 @@ export class ComponentTreeStore {
   }
 
   resetTrackingCache(): void {
-    this.visitorRequests = new WeakMap()
+    this.visitorRequests = new Map()
     for (const id of this.expansions.keys()) this.deleteExpansion(id)
     this.appVersions.clear()
     this.nodesByApp.clear()
@@ -589,7 +631,9 @@ export class ComponentTreeStore {
   }
 
   revealPath(appId: AppId, componentId: ComponentId): ComponentSnapshot[] {
-    return this.componentPath(appId, componentId).map((entry) => {
+    const path = this.componentPath(appId, componentId)
+    if (path.length) this.visitorRequests.delete(appId)
+    return path.map((entry) => {
       this.upsert(entry, false)
       const children = this.registry.getComponentChildren(entry)
       this.pendingChildren.set(entry.id, this.collectPendingChildren(appId, entry.id, children))
@@ -655,6 +699,7 @@ export class ComponentTreeStore {
   }
 
   removeApp(appId: AppId): void {
+    this.visitorRequests.delete(appId)
     this.clearPendingChildren(appId)
     for (const [id, expansion] of this.expansions) {
       if (expansion.parent.appId === appId) this.deleteExpansion(id)

@@ -28,16 +28,25 @@ export async function readVisitorTree(
   maxDepth: number,
   toNode: (record: ComponentRecord) => ComponentSnapshot,
   compare: (a: ComponentSnapshot, b: ComponentSnapshot) => number,
-  checkpoint: Checkpoint,
+  seen: Set<InstanceRef>,
+  isCurrent: () => boolean,
   invalidated: () => boolean,
+  checkpoint?: Checkpoint,
 ) {
   const ordered: VisitorNode[] = []
-  const seen = new Set<InstanceRef>()
   const cache = new ComponentDomOrderCache(true)
   const time = Date.now()
   const root =
     app.rootInstance &&
-    registry.ensureComponent(app.id, app.rootInstance, undefined, time, 'root', {}, cache)
+    registry.ensureComponent(
+      app.id,
+      app.rootInstance,
+      undefined,
+      time,
+      'root',
+      { isDetached: !isCurrent() },
+      cache,
+    )
   try {
     const stack: VisitorNode[] =
       root && !root.hidden ? [{ record: root, node: toNode(root), depth: 0, children: [] }] : []
@@ -46,12 +55,11 @@ export async function readVisitorTree(
       const entry = stack.pop()!
       const { record, node, depth } = entry
       ordered.push(entry)
-      const children = await registry.readSnapshotChildren(record, checkpoint)
+      const children = checkpoint
+        ? await registry.readSnapshotChildren(record, checkpoint, invalidated)
+        : registry.getComponentChildren(record)
+      if (invalidated()) break
       entry.children = children
-      node.childCount =
-        children.length < 2
-          ? children.length
-          : new Set(children.map((child) => child.instance)).size
       if (depth < maxDepth && children.length) {
         const siblings: VisitorNode[] = []
         for (const child of children) {
@@ -65,6 +73,7 @@ export async function readVisitorTree(
             time,
             undefined,
             {
+              isDetached: !isCurrent(),
               inactive: record.inactive || child.inactive,
               tags: child.tags,
               renderKey: child.renderKey,
@@ -73,18 +82,30 @@ export async function readVisitorTree(
           )
           if (next && !next.hidden)
             siblings.push({ record: next, node: toNode(next), depth: depth + 1, children: [] })
-          const pause = checkpoint()
+          const pause = checkpoint?.()
           if (pause) {
             await pause
+            if (invalidated()) break
             cache.preparePage()
           }
         }
+        if (invalidated()) break
+        // Hidden or destroyed KeepAlive entries must not inflate the visible count.
+        node.childCount = siblings.length
+        if (siblings.length !== children.length)
+          entry.children = siblings.map(({ record }) => ({ instance: record.instance }))
         siblings.sort((a, b) => compare(a.node, b.node))
         for (let i = siblings.length - 1; i >= 0; i--) stack.push(siblings[i]!)
+      } else {
+        node.childCount =
+          children.length < 2
+            ? children.length
+            : new Set(children.map((child) => child.instance)).size
       }
-      const pause = checkpoint()
+      const pause = checkpoint?.()
       if (pause) {
         await pause
+        if (invalidated()) break
         cache.preparePage()
       }
     }
@@ -103,6 +124,7 @@ export async function fitVisitorTree(
   maxDepth: number,
   limit: number,
   checkpoint: Checkpoint,
+  invalidated: () => boolean,
 ) {
   const unit = typeof TextEncoder === 'undefined' ? 2 : 1
   const envelope = { ...snapshot, nodes: [] }
@@ -137,7 +159,10 @@ export async function fitVisitorTree(
     group.push(node)
     if (group.length === 256) measure(depth)
     const pause = checkpoint()
-    if (pause) await pause
+    if (pause) {
+      await pause
+      if (invalidated()) return 0
+    }
   }
   for (let depth = 0; depth <= cutoff; depth++) measure(depth)
   if (lowerBound - unit <= limit) return maxDepth
@@ -146,7 +171,10 @@ export async function fitVisitorTree(
   for (const entry of entries) {
     if (entry.depth <= cutoff) snapshot.nodes.push(entry.node)
     const pause = checkpoint()
-    if (pause) await pause
+    if (pause) {
+      await pause
+      if (invalidated()) return 0
+    }
   }
   return cutoff
 }
