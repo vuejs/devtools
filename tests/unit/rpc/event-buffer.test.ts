@@ -41,6 +41,60 @@ function treeInsert(index: number, time = index): RuntimeDomainEvent {
 }
 
 describe('runtime RPC event buffer', () => {
+  it('can flush again after emit synchronously clears the buffer', async () => {
+    const sent: number[] = []
+    const buffer = createRuntimeEventBuffer({
+      budget: resolveRuntimeBudget({ transport: { maxMessageBytes: 1024 } }),
+      emit: eventsOf((event) => {
+        sent.push(event.time)
+        if (event.time === 1) buffer.clear()
+      }),
+      performance: createRuntimePerformanceMonitor(true),
+      setBackpressurePaused: vi.fn(),
+    })
+    // The first send clears the buffer before the second packet is posted.
+    for (const time of [1, 99])
+      buffer.enqueue({ type: 'apps:changed', appId: 'a'.repeat(600), time })
+    await buffer.flush()
+    buffer.enqueue(treeInsert(2))
+    const next = buffer.flush()
+    try {
+      await Promise.resolve()
+      expect(sent).toEqual([1, 2])
+    } finally {
+      // Break a stuck chain of flush continuations even on regression.
+      buffer.clear()
+    }
+    await next
+  })
+
+  it('does not let a queued flush drain a new connection before its timer', async () => {
+    vi.useFakeTimers()
+    let resume!: () => void
+    const pause = new Promise<void>((resolve) => {
+      resume = resolve
+    })
+    const emit = vi.fn(async () => {}).mockImplementationOnce(() => pause)
+    const buffer = createRuntimeEventBuffer({
+      budget: resolveRuntimeBudget(),
+      emit,
+      performance: createRuntimePerformanceMonitor(true),
+      setBackpressurePaused: vi.fn(),
+    })
+    buffer.enqueue(treeInsert(1))
+    const first = buffer.flush()
+    buffer.enqueue(treeInsert(2))
+    const queued = buffer.flush()
+    buffer.clear()
+    buffer.enqueue(treeInsert(3))
+    resume()
+    await Promise.all([first, queued])
+    expect(emit).toHaveBeenCalledOnce()
+    await vi.runAllTimersAsync()
+    expect(emit).toHaveBeenCalledTimes(2)
+    expect(emit).toHaveBeenLastCalledWith(expect.stringContaining('n:3'))
+  })
+
   it.each([false, true])('yields inside a tree burst and handles clear=%s', async (clear) => {
     let clock = 0
     vi.spyOn(performance, 'now').mockImplementation(() => (clock += 5))

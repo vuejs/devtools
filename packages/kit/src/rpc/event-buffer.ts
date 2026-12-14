@@ -94,13 +94,22 @@ export function createRuntimeEventBuffer(
   }
 
   function flush(): Promise<void> {
-    // A new burst must never overtake an earlier, partially serialized tree.
-    if (running) return running.then(flush, flush)
     const current = generation
-    running = flushBatch(current).finally(() => {
-      if (current === generation) running = undefined
+    // A new burst must never overtake an earlier, partially serialized tree.
+    if (running) {
+      const next = () => (current === generation ? flush() : undefined)
+      return running.then(next, next)
+    }
+    // Publish the promise before flushBatch can synchronously call emit or clear.
+    let resolveBatch!: (result: Promise<void>) => void
+    const batch = new Promise<void>((resolve) => {
+      resolveBatch = resolve
+    }).finally(() => {
+      if (running === batch) running = undefined
     })
-    return running
+    running = batch
+    resolveBatch(flushBatch(current))
+    return batch
   }
 
   async function flushBatch(current: number): Promise<void> {
@@ -131,9 +140,12 @@ export function createRuntimeEventBuffer(
       step = work.next()
     }
     const batches = packBatches(step.value)
-    const results = await Promise.allSettled(
-      batches.map((batch) => options.emit(`[${batch.parts.join(',')}]`)),
-    )
+    const sends: Promise<void>[] = []
+    for (const batch of batches) {
+      if (current !== generation) break
+      sends.push(options.emit(`[${batch.parts.join(',')}]`))
+    }
+    const results = await Promise.allSettled(sends)
     if (current !== generation) return
     let emitted = 0
     for (let index = 0; index < results.length; index++) {
