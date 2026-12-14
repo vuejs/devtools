@@ -60,6 +60,7 @@ export interface RuntimeTimelineController {
   setDisabledLayerIds(layerIds: string[]): void
   setRecording(recording: boolean): void
   setPageOpen(clientId: string, revision: number, open: boolean): void
+  removePage(clientId: string): void
   resetPages(): void
   isPerformanceRecorded(): boolean
   shouldRecord(layerId: string): boolean
@@ -237,6 +238,11 @@ export function createRuntimeTimeline(
       // Recompute on page changes so high-frequency hooks only read a boolean.
       state.pageOpen = open || [...state.pages.values()].some((client) => client.open)
       if (!isPerformanceRecorded(state)) clearPerformancePairs(state)
+    },
+    removePage(clientId) {
+      if (!state.pages.delete(clientId)) return
+      state.pageOpen = [...state.pages.values()].some((client) => client.open)
+      if (!state.pageOpen) clearPerformancePairs(state)
     },
     resetPages() {
       state.pages.clear()

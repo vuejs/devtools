@@ -3,8 +3,9 @@ import type { DevtoolsClientHost } from '../connect'
 import type { DevtoolsRpcServer } from '../server'
 import { DEFAULT_DEVTOOLS_RPC_CHANNEL_ID } from '../constants'
 import { connectPanelChannel } from 'devframe/in-page-channel'
-import type { DevtoolsInPageProtocol } from '../types'
-import type { RuntimeQuery } from '../../runtime'
+import type { TimelinePanelProtocol } from '../in-page-protocol'
+import { readString } from '../../runtime/handlers/shared'
+import type { RuntimeCommand, RuntimeQuery } from '../../runtime'
 import { DEVTOOLS_RPC_QUERY, DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS } from '../constants'
 import { parseDevtoolsRpcEventBatch } from '../types'
 
@@ -38,12 +39,15 @@ export function connectDevtoolsIframeClient(
 ): DevtoolsRpcClient {
   const clientWindow = options.window ?? getWindow()
   if (!clientWindow) throw new Error('Devtools iframe RPC requires a browser window')
-  const channel = connectPanelChannel<DevtoolsInPageProtocol>({
+  const timelinePages = new Set<string>()
+  const channel = connectPanelChannel<TimelinePanelProtocol>({
     name: options.channelId ?? DEFAULT_DEVTOOLS_RPC_CHANNEL_ID,
     window: clientWindow,
     targets: options.targetWindow ? [options.targetWindow] : undefined,
     allowedOrigins: options.targetOrigin ? [options.targetOrigin] : undefined,
-    functions: {},
+    functions: {
+      ownsTimelinePage: { handler: (clientId) => timelinePages.has(clientId) },
+    },
   })
   // Without this the page script only notices a closed or reloaded panel after its
   // heartbeat times out (about 12s), and keeps collecting and emitting until then.
@@ -55,11 +59,18 @@ export function connectDevtoolsIframeClient(
   clientWindow.addEventListener('pagehide', closeOnPageHide)
   const query = <T>(request: RuntimeQuery): Promise<T> =>
     channel.call(DEVTOOLS_RPC_QUERY, request) as Promise<T>
+  const command = (request: RuntimeCommand) => {
+    if (request.type === 'timeline:setPageOpen') {
+      const clientId = readString(request.payload, 'clientId')
+      if (clientId) timelinePages.add(clientId)
+    }
+    return channel.call(DEVTOOLS_RPC_COMMAND, request)
+  }
   return {
     query: query as DevtoolsRpcClient['query'],
     queryCustom: query,
-    command: (request) => channel.call(DEVTOOLS_RPC_COMMAND, request),
-    commandCustom: (request) => channel.call(DEVTOOLS_RPC_COMMAND, request),
+    command,
+    commandCustom: command,
     onEvent: (handler) =>
       channel.on(DEVTOOLS_RPC_EVENTS, (batch) => {
         for (const event of parseDevtoolsRpcEventBatch(batch)) handler(event)

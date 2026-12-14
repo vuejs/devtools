@@ -22,7 +22,7 @@ The Components tab shows the component tree and state. You can edit state values
 
 ## Timeline
 
-The Timeline tab shows performance events, including the time spent rendering and updating components. Component performance is recorded while the Timeline tab is open, including when the panel is collapsed.
+The Timeline tab shows how long components take to render and update, along with component, mouse and keyboard events. Vue DevTools records these built-in events while at least one connected panel has Timeline open, even if the panel is collapsed.
 
 ![timeline](/features/timeline.png)
 
