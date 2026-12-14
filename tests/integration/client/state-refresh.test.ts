@@ -9,6 +9,8 @@ import type {
 } from '../../../packages/kit/src/runtime/types'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
+import { createComponentTreeFixture } from '../../fixtures/runtime'
 
 const { command, query, onEvent } = vi.hoisted(() => ({
   command: vi.fn<(command: RuntimeCommand) => Promise<RuntimeCommandResult>>(),
@@ -64,6 +66,84 @@ beforeEach(async () => {
 afterEach(() => module.stopDevtoolsClient())
 
 describe('client state refresh and component patches', () => {
+  it('restores expandable state when the Graph response exceeds the transport budget', async () => {
+    await startClient()
+    const state = await import('../../../packages/client/src/composables/devtools-state')
+    const client = module.useDevtoolsClient()
+    const runtime = createDevtoolsRuntime()
+    const { app } = createComponentTreeFixture(1)
+    Object.assign(app._instance, { props: { item: { count: 1 } } })
+    runtime.dispatch({ type: 'app:init', app, version: '3.6.0', vueTypes: {}, time: 1 })
+    try {
+      query.mockImplementation(async (request) => {
+        // The server checks the size after generating a new set of handles.
+        const result = await runtime.queryCustom(request)
+        if ((request.payload as { includeReactivityGraph?: boolean })?.includeReactivityGraph)
+          throw new Error('Response exceeds maxMessageBytes')
+        return result
+      })
+      client.selectedComponentId.value = 'app:0:root'
+      await flushPromises()
+      const entry = () => client.componentState.value!.sections[0]!.entries[0]!
+      const previous = entry().value
+      state.graphPageOpen.value = true
+      await flushPromises()
+      expect(entry().value).not.toEqual(previous)
+      expect(state.graphError.value).toContain('maxMessageBytes')
+      state.graphPageOpen.value = false
+      await flushPromises()
+      await client.expandEntryValue(entry())
+      expect(client.expandedValues.value[client.getEntryKey(entry())]).toMatchObject({
+        preview: [{ key: 'count', value: { kind: 'number', value: 1 } }],
+      })
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it.each(['reopen', 'selection'])(
+    'skips oversized graphs during state refreshes until %s',
+    async (retry) => {
+      await startClient()
+      const { graphPageOpen, graphError } =
+        await import('../../../packages/client/src/composables/devtools-state')
+      const client = module.useDevtoolsClient()
+      const fallback = deferred<unknown>()
+      query
+        .mockRejectedValueOnce(new Error('Response exceeds maxMessageBytes'))
+        .mockImplementationOnce(() => fallback.promise)
+      graphPageOpen.value = true
+      await flushPromises()
+      const message = graphError.value
+      expect(message).toContain('maxMessageBytes')
+      invalidate(2)
+      expect(stateQueries()).toHaveLength(2)
+      fallback.resolve({ componentId: 'root', version: 2, sections: [] })
+      await flushPromises()
+      for (const next of [3, 4]) {
+        version = next
+        invalidate(version)
+        expect(graphError.value).toBe(message)
+        await flushPromises()
+        expect(client.componentState.value?.version).toBe(version)
+      }
+      const flags = () =>
+        stateQueries().map(
+          ([request]) =>
+            (request.payload as { includeReactivityGraph: boolean }).includeReactivityGraph,
+        )
+      expect(flags()).toEqual([true, false, false, false])
+      if (retry === 'reopen') {
+        graphPageOpen.value = false
+        await flushPromises()
+        graphPageOpen.value = true
+      } else client.selectedComponentId.value = 'other'
+      await flushPromises()
+      expect(flags().at(-1)).toBe(true)
+      expect(graphError.value).toBeUndefined()
+    },
+  )
+
   it('refreshes Pages after page navigation and ignores unrelated inspector events', async () => {
     module.startDevtoolsClient()
     await flushPromises()

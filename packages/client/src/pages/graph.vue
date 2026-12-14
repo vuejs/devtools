@@ -6,7 +6,7 @@ import { Pane, Splitpanes } from 'splitpanes'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { buildComponentTree } from '../composables/component-tree'
 import { useDevtoolsClient } from '../composables/devtools-client'
-import { graphPageOpen } from '../composables/devtools-state'
+import { graphError, graphPageOpen } from '../composables/devtools-state'
 
 interface GraphPageAction {
   icon: string
@@ -48,8 +48,8 @@ const graph = computed(() => componentState.value?.reactivityGraph)
 const graphEmptyText = computed(() => {
   if (!reactivityGraphEnabled.value) return 'Reactivity Graph requires Vue 3.6 or later.'
   if (!selectedComponent.value) return 'Select a component to inspect its reactivity graph.'
-  if (componentStateLoading.value) return 'Loading reactivity graph...'
-  return 'No data'
+  if (graphError.value) return graphError.value
+  return componentStateLoading.value ? 'Loading reactivity graph...' : 'No data'
 })
 const componentTreeActions = computed<GraphPageAction[]>(() => [
   {
