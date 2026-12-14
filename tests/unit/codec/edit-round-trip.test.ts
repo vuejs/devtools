@@ -47,6 +47,7 @@ describe('typed edit codec round-trip', () => {
     const value = 123456789012345678901234567890n
     expect(encodeValue(value)).toEqual({ kind: 'bigint', value: value.toString() })
     expect(roundTrip(value)).toBe(value)
+    expect(parseEditText(encodeValue(value), '0n')).toBe(0n)
   })
 
   it('round-trips booleans', () => {
@@ -105,6 +106,9 @@ describe('typed edit codec round-trip', () => {
     ['null', { kind: 'null' }, 'undefined'],
     ['undefined', { kind: 'undefined' }, 'null'],
     ['bigint', { kind: 'bigint', value: '1' }, '1.5'],
+    ['bigint', { kind: 'bigint', value: '1' }, ''],
+    ['bigint', { kind: 'bigint', value: '1' }, '   '],
+    ['bigint', { kind: 'bigint', value: '1' }, 'n'],
     ['date', { kind: 'date', value: '2024-01-01T00:00:00.000Z' }, 'not-a-date'],
     ['regexp', { kind: 'regexp', value: '/a/' }, 'missing-slashes'],
   ] as const)('rejects invalid %s input instead of corrupting state', (_kind, encoded, text) => {
