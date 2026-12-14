@@ -28,6 +28,8 @@ export function isStateEntryInputEditable(entry: StateEntry, entryValue: Encoded
   const value = getDisplayValue(entryValue)
   switch (value.kind) {
     case 'string':
+      // Saving a preview would overwrite the full string with its prefix.
+      return !value.truncated
     case 'number':
     case 'null':
     case 'undefined':
