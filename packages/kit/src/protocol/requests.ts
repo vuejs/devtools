@@ -54,7 +54,7 @@ export interface RuntimeQueryMap {
     result: ComponentTreeSnapshotMessage
   }
   'components:search': {
-    payload: { filter: string }
+    payload: { filter: string; includeAncestors?: boolean }
     result: ComponentTreeSnapshotMessage
   }
   'components:treeChildren': {

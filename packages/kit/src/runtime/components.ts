@@ -115,11 +115,17 @@ export class ComponentTreeStore {
     }
   }
 
-  search(appId: AppId | undefined, needle: string, limit = 100): ComponentTreeSnapshot {
+  search(
+    appId: AppId | undefined,
+    needle: string,
+    limit = 100,
+    includeAncestors = false,
+  ): ComponentTreeSnapshot {
     const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
     if (!app) return { appId, version: 0, nodes: [] }
     const query = needle.toLowerCase()
-    const nodes: ComponentSnapshot[] = []
+    const nodes = new Map<ComponentId, ComponentSnapshot>()
+    let hits = 0
     this.registry.refreshComponentTree(app.id, {
       continueAfter: (record) => {
         if (record.hidden) return true
@@ -127,13 +133,16 @@ export class ComponentTreeStore {
           record.name.toLowerCase().includes(query) ||
           record.file?.toLowerCase().includes(query)
         ) {
-          nodes.push(this.toSnapshot(record))
-          return nodes.length < limit
+          const path = includeAncestors ? this.componentPath(app.id, record.id) : [record]
+          for (const entry of path) {
+            if (!nodes.has(entry.id)) nodes.set(entry.id, this.toSnapshot(entry))
+          }
+          return ++hits < limit
         }
         return true
       },
     })
-    return { appId: app.id, version: this.appVersions.get(app.id) ?? 0, nodes }
+    return { appId: app.id, version: this.appVersions.get(app.id) ?? 0, nodes: [...nodes.values()] }
   }
 
   snapshot(
@@ -154,6 +163,9 @@ export class ComponentTreeStore {
     maxMessageBytes: number,
     maxInitialNodes: number,
   ): ComponentTreeSnapshot {
+    // A soft limit must not hide levels the expansion API cannot reach.
+    if (this.budget.maxExpandedDepth < this.budget.maxInitialDepth)
+      maxInitialNodes = Number.POSITIVE_INFINITY
     const bounded = Number.isFinite(maxMessageBytes) || Number.isFinite(maxInitialNodes)
     let maxDepth = this.budget.maxInitialDepth
     const time = Date.now()
@@ -204,26 +216,30 @@ export class ComponentTreeStore {
   ): ComponentTreeSnapshot {
     const visible = this.getVisibleNodes(appId)
     const expanded = this.getExpandedNodes(appId)
-    visible.clear()
-    expanded.clear()
-    this.clearPendingChildren(appId)
+    // A reduced response must not retire nodes already paged by another panel.
+    const reduced = maxDepth < this.budget.maxInitialDepth
+    const listed = reduced ? new Set<ComponentId>() : visible
+    if (!reduced) {
+      visible.clear()
+      expanded.clear()
+      this.clearPendingChildren(appId)
+    }
 
     const patches: ComponentTreePatch[] = []
     for (const record of records) {
       visible.add(record.id)
+      if (reduced) listed.add(record.id)
       if (this.registry.getComponentDepth(record) < maxDepth) expanded.add(record.id)
       patches.push(...this.upsert(record))
     }
-    this.pruneToVisible(appId)
-    if (maxDepth < this.budget.maxInitialDepth) this.trackUnloadedChildren(appId)
+    if (reduced) this.trackUnloadedChildren(appId, listed)
+    else this.pruneToVisible(appId)
     this.commit(appId, patches)
 
     return {
       appId,
       version: this.appVersions.get(appId) ?? 0,
-      nodes: this.readOrderedNodes(appId).filter((node) =>
-        this.getVisibleNodes(appId).has(node.id),
-      ),
+      nodes: this.readOrderedNodes(appId, listed),
     }
   }
 
@@ -263,8 +279,8 @@ export class ComponentTreeStore {
     return snapshot
   }
 
-  private trackUnloadedChildren(appId: AppId): void {
-    for (const id of this.getVisibleNodes(appId)) {
+  private trackUnloadedChildren(appId: AppId, listed = this.getVisibleNodes(appId)): void {
+    for (const id of listed) {
       if (this.getExpandedNodes(appId).has(id)) continue
       const record = this.registry.getComponent(id, appId)
       if (!record) continue
@@ -418,7 +434,7 @@ export class ComponentTreeStore {
     this.pendingParents = new WeakMap()
   }
 
-  revealPath(appId: AppId, componentId: ComponentId): ComponentSnapshot[] {
+  private componentPath(appId: AppId, componentId: ComponentId): ComponentRecord[] {
     const path: ComponentRecord[] = []
     const seen = new Set<ComponentId>()
     let record = this.registry.getComponent(componentId, appId)
@@ -427,7 +443,11 @@ export class ComponentTreeStore {
       path.push(record)
       record = record.parentId ? this.registry.getComponent(record.parentId, appId) : undefined
     }
-    return path.reverse().map((entry) => {
+    return path.reverse()
+  }
+
+  revealPath(appId: AppId, componentId: ComponentId): ComponentSnapshot[] {
+    return this.componentPath(appId, componentId).map((entry) => {
       this.upsert(entry, false)
       const children = this.registry.getComponentChildren(entry)
       this.pendingChildren.set(entry.id, this.collectPendingChildren(appId, entry.id, children))
@@ -623,7 +643,7 @@ export class ComponentTreeStore {
     return { appId, version, patches }
   }
 
-  private readOrderedNodes(appId: AppId): ComponentSnapshot[] {
+  private readOrderedNodes(appId: AppId, listed: Set<ComponentId>): ComponentSnapshot[] {
     const nodes = this.getNodes(appId)
     const children = this.getChildren(appId)
     const ordered: ComponentSnapshot[] = []
@@ -632,6 +652,7 @@ export class ComponentTreeStore {
         compareComponentOrder(nodes.get(a), nodes.get(b)),
       )
       for (const id of childIds) {
+        if (!listed.has(id)) continue
         const node = nodes.get(id)
         if (!node) continue
         ordered.push(node)
@@ -641,11 +662,12 @@ export class ComponentTreeStore {
 
     visit(undefined)
 
-    // Normally every node is reachable. Only index the result for detached nodes.
-    if (ordered.length === nodes.size) return ordered
+    // Normally every listed node is reachable. Only index the result for detached nodes.
+    if (ordered.length === listed.size) return ordered
     const visited = new Set(ordered)
-    for (const node of nodes.values()) {
-      if (!visited.has(node)) ordered.push(node)
+    for (const id of listed) {
+      const node = nodes.get(id)
+      if (node && !visited.has(node)) ordered.push(node)
     }
 
     return ordered

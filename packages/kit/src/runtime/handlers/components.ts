@@ -70,7 +70,12 @@ export function registerComponentHandlers(
 
   runtime.registerQuery<ComponentTreeSnapshotMessage>('components:search', async (query) => {
     const filter = readString(query.payload, 'filter') ?? ''
-    const snapshot = runtime.components.search(query.appId, filter)
+    const snapshot = runtime.components.search(
+      query.appId,
+      filter,
+      undefined,
+      readBoolean(query.payload, 'includeAncestors') === true,
+    )
     if (runtime.hasPluginHook('visitComponentTree'))
       await applyVisitComponentTreeHooks(runtime, snapshot.nodes, filter)
     return snapshot

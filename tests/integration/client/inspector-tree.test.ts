@@ -46,8 +46,8 @@ describe('InspectorTree', () => {
       if (collapseUnloaded) {
         await wrapper.get('[aria-label="Expand"]').trigger('click')
         expect(wrapper.emitted('expand')).toEqual([['root']])
-        // Loading keeps the explicit expansion visible, even before a page arrives.
-        expect(wrapper.get('[role="treeitem"]').attributes('aria-expanded')).toBe('true')
+        // Remember the click, but wait for actual children before displaying an expanded row.
+        expect(wrapper.get('[role="treeitem"]').attributes('aria-expanded')).toBe('false')
         await wrapper.setProps({
           nodes: [
             {
