@@ -5,7 +5,7 @@ import { useDevtoolsClient, useOverviewComponentCount } from '../composables/dev
 import { version } from '../../package.json'
 
 const { apps, pageCount, selectedApp } = useDevtoolsClient()
-const totalComponents = useOverviewComponentCount()
+const { count: totalComponents, status: countStatus, retry } = useOverviewComponentCount()
 
 const vueVersion = computed(() => selectedApp.value?.version ?? apps.value[0]?.version ?? '-')
 
@@ -56,15 +56,26 @@ function isMacOS() {
           <div>{{ pageCount }} pages</div>
         </RouterLink>
 
-        <RouterLink
-          v-if="totalComponents"
-          class="min-h-25 min-w-40 flex flex-1 flex-col items-center justify-center gap-2 rounded-1 border border-base bg-transparent p-4 color-inherit no-underline op50 shadow-[0_1px_3px_#00000012] saturate-0 transition-[opacity,filter,background,color] duration-200 hover:bg-lime/10 hover:text-lime-600 hover:op100 hover:saturate-100"
-          to="/components"
-          replace
-        >
-          <div class="i-carbon-assembly-cluster text-3xl" />
-          <div>{{ totalComponents }} components</div>
-        </RouterLink>
+        <div class="min-w-40 flex flex-1 flex-col gap-2">
+          <RouterLink
+            class="min-h-25 flex flex-1 flex-col items-center justify-center gap-2 rounded-1 border border-base bg-transparent p-4 color-inherit no-underline op50 shadow-[0_1px_3px_#00000012] saturate-0 transition-[opacity,filter,background,color] duration-200 hover:bg-lime/10 hover:text-lime-600 hover:op100 hover:saturate-100"
+            to="/components"
+            replace
+          >
+            <div class="i-carbon-assembly-cluster text-3xl" />
+            <div v-if="totalComponents !== undefined">{{ totalComponents }} components</div>
+            <div v-else>Components</div>
+            <span v-if="countStatus === 'loading'" class="text-sm">Counting…</span>
+          </RouterLink>
+          <button
+            v-if="countStatus === 'error'"
+            type="button"
+            class="cursor-pointer text-sm underline"
+            @click="retry"
+          >
+            Count unavailable. Retry
+          </button>
+        </div>
       </div>
 
       <div class="mt-5 flex flex-wrap items-center justify-center gap-6">

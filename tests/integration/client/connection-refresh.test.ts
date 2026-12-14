@@ -92,7 +92,7 @@ describe('Devtools client connection refresh', () => {
           resolve = done
         }),
     )
-    const count = scope.run(() => useOverviewComponentCount())!
+    const { count } = scope.run(useOverviewComponentCount)!
     expect(query).toHaveBeenLastCalledWith({ type: 'apps:snapshot' })
     await client.refreshData()
     await flushPromises()
@@ -104,6 +104,66 @@ describe('Devtools client connection refresh', () => {
     query.mockClear()
     await client.refreshData()
     expect(query.mock.calls.filter(([q]) => q.type === 'apps:snapshot')).toHaveLength(1)
+  })
+
+  it('keeps the last count on failure and retries to a real zero', async ({ onTestFinished }) => {
+    const client = useDevtoolsClient()
+    await client.refreshData()
+    await flushPromises()
+    const scope = effectScope()
+    onTestFinished(() => scope.stop())
+    const { count, status, retry } = scope.run(useOverviewComponentCount)!
+    expect(status.value).toBe('loading')
+    await flushPromises()
+    expect(count.value).toBe(1)
+    query.mockRejectedValueOnce(new Error('Unavailable'))
+    client.apps.value = [...client.apps.value]
+    await flushPromises()
+    expect(count.value).toBe(1)
+    expect(status.value).toBe('error')
+    query.mockResolvedValueOnce({
+      apps: [{ id: 'app:0', name: 'Fixture', version: '3.5.0', componentCount: 0 }],
+    })
+    retry()
+    await flushPromises()
+    expect(status.value).toBe('ready')
+    expect(count.value).toBe(0)
+  })
+
+  it('ignores counts returned after disconnect even when the app IDs match', async ({
+    onTestFinished,
+  }) => {
+    startDevtoolsClient()
+    await flushPromises()
+    const scope = effectScope()
+    onTestFinished(() => scope.stop())
+    let resolve!: (value: Awaited<ReturnType<typeof query>>) => void
+    query.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done
+        }),
+    )
+    const { count, status } = scope.run(useOverviewComponentCount)!
+    stopDevtoolsClient()
+    resolve({ apps: [{ id: 'app:0', name: 'Fixture', version: '3.5.0', componentCount: 99 }] })
+    await flushPromises()
+    expect(count.value).toBeUndefined()
+    expect(status.value).toBe('disconnected')
+  })
+
+  it('rejects a live count for a different set of apps', async ({ onTestFinished }) => {
+    await useDevtoolsClient().refreshData()
+    await flushPromises()
+    const scope = effectScope()
+    onTestFinished(() => scope.stop())
+    query.mockResolvedValueOnce({
+      apps: [{ id: 'other', name: 'Other', version: '3.5.0', componentCount: 99 }],
+    })
+    const { count, status } = scope.run(useOverviewComponentCount)!
+    await flushPromises()
+    expect(count.value).toBeUndefined()
+    expect(status.value).toBe('error')
   })
 
   it('uses transport connection events without a second health polling loop', async () => {

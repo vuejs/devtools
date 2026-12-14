@@ -186,25 +186,46 @@ watch([connected, () => settings.highlightUpdates], ([isConnected, highlightUpda
 
 // Counting walks every mounted instance. Only subscribe while Overview is mounted.
 export function useOverviewComponentCount() {
-  const count = ref(0)
+  const count = ref<number>()
+  const status = ref<'loading' | 'ready' | 'error' | 'disconnected'>('loading')
+  const retryCount = ref(0)
   watch(
-    apps,
-    async (current, _, onCleanup) => {
-      count.value = 0
-      if (!current.length) return
-      const client = getRpcClient()
-      if (!client) return
+    [apps, runtimeVersion, connected, retryCount],
+    async ([current, version, isConnected], [previous, previousVersion], onCleanup) => {
+      const ids = new Set(current.map((app) => app.id))
+      const sameApps = (list: AppSnapshot[]) =>
+        list.length === ids.size && list.every((app) => ids.has(app.id))
+      if (!isConnected || version !== previousVersion || !previous || !sameApps(previous))
+        count.value = undefined
+      if (!isConnected) {
+        status.value = 'disconnected'
+        return
+      }
+      if (!current.length) {
+        count.value = 0
+        status.value = 'ready'
+        return
+      }
+      status.value = 'loading'
       let stale = false
       onCleanup(() => {
         stale = true
       })
-      const snapshot = await client.query({ type: 'apps:snapshot' }).catch(() => undefined)
-      if (stale || !snapshot || apps.value !== current) return
+      const snapshot = await getRpcClient()
+        ?.query({ type: 'apps:snapshot' })
+        .catch(() => undefined)
+      if (stale || !connected.value || version !== runtimeVersion.value || apps.value !== current)
+        return
+      if (!snapshot || !sameApps(snapshot.apps)) {
+        status.value = 'error'
+        return
+      }
       count.value = snapshot.apps.reduce((sum, app) => sum + app.componentCount, 0)
+      status.value = 'ready'
     },
     { immediate: true },
   )
-  return count
+  return { count, status, retry: () => retryCount.value++ }
 }
 
 export function useDevtoolsClient() {
