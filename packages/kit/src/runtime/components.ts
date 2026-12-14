@@ -140,18 +140,18 @@ export class ComponentTreeStore {
     for (;;) {
       let bytes = 0
       let exceeded = false
-      let overflowDepth = maxDepth
+      let deepestVisited = 0
       const records = this.registry.refreshComponentTree(app.id, {
         maxDepth,
         time,
         continueAfter: Number.isFinite(maxMessageBytes)
-          ? (record) => {
+          ? (record, depth) => {
+              deepestVisited = Math.max(deepestVisited, depth)
               // Child counts can shrink while upserting hidden children. Excluding
               // them and the envelope gives a lower bound, never a false overflow.
               const node = this.toSnapshot(record)
               bytes += measureRuntimeMessageBytes({ ...node, childCount: undefined })
               exceeded = bytes > maxMessageBytes
-              if (exceeded) overflowDepth = this.registry.getComponentDepth(record)
               return !exceeded
             }
           : undefined,
@@ -166,7 +166,8 @@ export class ComponentTreeStore {
         )
           return snapshot
       }
-      maxDepth = Math.max(0, Math.min(maxDepth - 1, overflowDepth - 1))
+      // DFS may overflow at a shallow sibling after visiting a deeper branch.
+      maxDepth = Math.max(0, deepestVisited - 1)
     }
   }
 

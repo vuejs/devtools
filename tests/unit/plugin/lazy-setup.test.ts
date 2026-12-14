@@ -257,6 +257,39 @@ it('only plans a full tree walk for visitors that accept the selected app', asyn
   expect(visit).toHaveBeenCalledTimes(2)
 })
 
+it.each([false, true])(
+  'keeps the full first level when an uneven tree overflows at a shallow sibling (other app visitor: %s)',
+  async (otherVisitor) => {
+    const kit = createKit()
+    kit.runtime.budget.transport.maxMessageBytes = 2048
+    const { app, instances } = createComponentTreeFixture(4, { branching: 2 })
+    // DFS visits Root, A, X, B. Only adding B exceeds the budget.
+    instances[1]!.type.name = 'A'
+    instances[2]!.type = { name: 'B', __file: 'b'.repeat(800) }
+    instances[3]!.type = { name: 'X', __file: 'x'.repeat(1200) }
+    const other = createComponentTreeFixture(1).app
+    for (const target of [app, other])
+      kit.runtime.dispatch({
+        type: 'app:init',
+        app: target,
+        time: 1,
+        version: '3.5.0',
+        vueTypes: {},
+      })
+    const visit = vi.fn()
+    if (otherVisitor)
+      await kit.plugins.register({ id: 'other', app: other }, (api) =>
+        api.on.visitComponentTree(visit),
+      )
+
+    const snapshot = await kit.runtime.query({ type: 'components:treeSnapshot', appId: 'app:0' })
+    expect(snapshot.truncated).toBe(true)
+    expect(snapshot.nodes.map((node) => node.name)).toEqual(['FixtureRoot', 'A', 'B'])
+    expect(snapshot.nodes[1]?.childCount).toBe(1)
+    expect(visit).not.toHaveBeenCalled()
+  },
+)
+
 it('keeps unscoped and explicitly global visitors active across apps', async () => {
   const kit = createKit()
   const { app } = createComponentTreeFixture(2)
