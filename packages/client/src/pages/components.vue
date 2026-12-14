@@ -55,6 +55,7 @@ const {
 const { settings } = useDevtoolsSettings()
 const container = ref<HTMLElement>()
 const horizontal = ref(false)
+const isTreeMounted = ref(false)
 const filterComponentName = ref('')
 const filterStateName = ref('')
 const componentRenderCode = ref('')
@@ -128,11 +129,13 @@ watch(
     if (scope === restoredSelectionScope && selectedExists) return
 
     favoriteComponentKeys.value = readFavoriteComponentKeys(appScope)
+    const isFirstSelection = !restoredSelectionScope
+    restoredSelectionScope = scope
+    if (isFirstSelection && selectedExists) return
     const preferred = findPreferredComponent(
       nodes,
       readStoredComponentSelection(appScope, routePath),
     )
-    restoredSelectionScope = scope
     if (preferred && preferred.id !== selectedComponentId.value) setSelectedComponent(preferred.id)
   },
   { immediate: true },
@@ -276,6 +279,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 onMounted(() => {
+  // Changing the tree selection after mount expands its ancestors.
+  isTreeMounted.value = true
   observer = new ResizeObserver(([entry]) => {
     horizontal.value = entry.contentRect.width < 700
   })
@@ -310,7 +315,7 @@ onUnmounted(() => {
           :nodes="componentTreeNodes"
           no-matching-text="No matching components"
           placeholder="Find components..."
-          :selected-node-id="selectedComponentId"
+          :selected-node-id="isTreeMounted ? selectedComponent?.id : undefined"
           :state-key="componentSelectionScope"
           :refresh-visible="false"
           @action="runComponentTreeAction"
