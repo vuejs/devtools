@@ -93,6 +93,14 @@ it('finds an unloaded component even when its parent is also missing', async () 
     expect(wrapper.get('[aria-level="2"]').text()).toContain('<FixtureComponent1>')
     expect(wrapper.get('[aria-level="3"]').text()).toContain(filter)
     expect(client.components.value.length).toBe(1202)
+
+    await wrapper.get('[aria-level="3"]').trigger('click')
+    expect(client.selectedComponentId.value).toBe('app:0:1201')
+    await client.refreshData()
+    await flushPromises()
+    expect(client.componentTreeTruncated.value).toBe(true)
+    expect(client.selectedComponentId.value).toBe('app:0:1201')
+    expect(wrapper.get('[aria-level="3"][aria-selected="true"]').text()).toContain(filter)
   } finally {
     wrapper.unmount()
   }
@@ -183,12 +191,15 @@ it('does not show an empty expanded root after refreshing a truncated tree', asy
     await vi.waitFor(() => expect(client.components.value.length).toBe(1201))
     await wrapper.get('[role="treeitem"][aria-level="2"]').trigger('click')
     await flushPromises()
-    expect(client.selectedComponentId.value).toMatch(/^app:0:\d+$/)
+    const selected = client.selectedComponent.value!
+    expect(selected.id).toMatch(/^app:0:\d+$/)
     await client.refreshData()
     await flushPromises()
     expect(client.error.value).toBeUndefined()
-    if (client.components.value.length === 1)
-      expect(wrapper.get('[aria-level="1"]').attributes('aria-expanded')).toBe('false')
+    expect(client.componentTreeTruncated.value).toBe(true)
+    expect(client.selectedComponentId.value).toBe(selected.id)
+    expect(wrapper.get('[aria-level="1"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[aria-level="2"][aria-selected="true"]').text()).toContain(selected.name)
   } finally {
     wrapper.unmount()
   }
