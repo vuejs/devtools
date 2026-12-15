@@ -12,6 +12,9 @@ import { ref, watch } from 'vue'
 type CustomEncodedValue = Extract<EncodedValue, { kind: 'custom' }>
 const DEFAULT_STATE_SHOW_MORE_SIZE = 30
 
+export const graphPageOpen = ref(false)
+export const graphError = ref<string>()
+
 interface DevtoolsStateOptions {
   getRpcClient: () => DevtoolsRpcClient | undefined
   runtimeVersion: Ref<number>
@@ -40,11 +43,13 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
   let expandedValuesVersion = 0
   let stateRequestSeed = 0
   let stateContextVersion = 0
+  let graphUnavailableKey: string | undefined
   let pendingStateRequest:
     | {
         key: string
         maxEntries?: number
         minimumVersion: number
+        includeGraph: boolean
         promise: Promise<void>
       }
     | undefined
@@ -61,6 +66,13 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
     if (componentId) void fetchComponentState(componentId)
   })
 
+  watch(graphPageOpen, (open) => {
+    if (!open) return
+    graphUnavailableKey = undefined
+    graphError.value = undefined
+    if (selectedComponentId.value) void fetchComponentState(selectedComponentId.value)
+  })
+
   function componentStateRequestKey(componentId: string) {
     return `${stateContextVersion}:${selectedAppId.value}:${componentId}`
   }
@@ -68,6 +80,8 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
   function resetComponentStateRequests() {
     stateContextVersion++
     stateMutations.clear()
+    graphUnavailableKey = undefined
+    graphError.value = undefined
     componentStateMaxEntries.value = undefined
     discardComponentStateRead()
   }
@@ -98,8 +112,10 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
     )
       return
 
+    const includeGraph = graphPageOpen.value && graphUnavailableKey !== key
     if (
       pendingStateRequest?.key === key &&
+      (!includeGraph || pendingStateRequest.includeGraph) &&
       pendingStateRequest.maxEntries === componentStateMaxEntries.value
     ) {
       pendingStateRequest.minimumVersion = Math.max(
@@ -114,6 +130,7 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
     const request = {
       key,
       maxEntries: componentStateMaxEntries.value,
+      includeGraph,
       minimumVersion,
       promise: Promise.resolve(),
     }
@@ -121,14 +138,18 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
     request.promise = refresh()
     return request.promise
 
-    async function refresh() {
+    async function refresh(): Promise<void> {
       try {
         while (true) {
           const requestedVersion = request.minimumVersion
           const snapshot = await client!.query({
             type: 'components:stateSnapshot',
             appId,
-            payload: { componentId, maxEntries: request.maxEntries },
+            payload: {
+              componentId,
+              maxEntries: request.maxEntries,
+              includeReactivityGraph: request.includeGraph,
+            },
           })
           if (
             requestId !== stateRequestSeed ||
@@ -148,8 +169,19 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
           return
         }
       } catch (err) {
-        if (requestId === stateRequestSeed)
-          error.value = err instanceof Error ? err.message : String(err)
+        if (requestId !== stateRequestSeed) return
+        const message = err instanceof Error ? err.message : String(err)
+        if (!request.includeGraph) {
+          error.value = message
+          return
+        }
+        // The runtime may have released the previous handles before the RPC failed.
+        graphUnavailableKey = key
+        graphError.value = `Unable to load the reactivity graph. To retry, reopen Graph or switch to another component and back. ${message}`
+        clearExpandedValues()
+        componentState.value = undefined
+        request.includeGraph = false
+        await refresh()
       } finally {
         if (pendingStateRequest === request) pendingStateRequest = undefined
         if (requestId === stateRequestSeed) componentStateLoading.value = false
