@@ -109,7 +109,12 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     const result = registry.apply(event)
     const componentId = result && 'appId' in result ? result.id : undefined
     const patchBatch =
-      event.type === 'app:init' && result && 'components' in result
+      // Keep the app and root registered, but don't walk children for a tree
+      // nobody can see. The first snapshot reads the live tree on connection.
+      event.type === 'app:init' &&
+      (collectionActive || attachedClients > 0) &&
+      result &&
+      'components' in result
         ? components.syncApp(result)
         : event.type === 'component:add' ||
             event.type === 'component:update' ||
