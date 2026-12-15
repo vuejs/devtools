@@ -191,7 +191,7 @@ function encodeReference(value: object, handle: ValueHandle, state: EncodeState)
 
 function encodeObject(value: object, handle: ValueHandle, state: EncodeState): EncodedValue {
   const keys = state.entryKeys ?? safeOwnEnumerableStringKeys(value)
-  const previewKeys = keys.slice(state.entryOffset, state.entryOffset + state.maxEntries)
+  const offset = state.entryOffset
   return {
     kind: 'object',
     name: getObjectName(value),
@@ -199,7 +199,7 @@ function encodeObject(value: object, handle: ValueHandle, state: EncodeState): E
     preview:
       state.depth >= state.maxDepth
         ? []
-        : previewKeys.map((key) => ({
+        : keys.slice(offset, offset + state.maxEntries).map((key) => ({
             key,
             value: encodeOwnProperty(value, key, nextState(state)),
           })),
@@ -274,6 +274,12 @@ function encodeOwnProperty(target: object, key: string, state: EncodeState): Enc
 }
 
 export function safeOwnEnumerableStringKeys(value: object): string[] {
+  try {
+    return Object.keys(value)
+  } catch {
+    // A single throwing descriptor aborts Object.keys. Recover readable siblings
+    // individually for hostile proxies.
+  }
   try {
     const keys: string[] = []
     for (const key of Reflect.ownKeys(value)) {
