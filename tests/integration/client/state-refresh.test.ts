@@ -7,7 +7,7 @@ import type {
   RuntimeCommandResult,
   RuntimeQuery,
 } from '../../../packages/kit/src/runtime/types'
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { command, query, onEvent } = vi.hoisted(() => ({
@@ -191,6 +191,155 @@ describe('client state refresh and component patches', () => {
     await flushPromises()
     expect(stateQueries()).toHaveLength(1)
     expect(module.useDevtoolsClient().componentState.value?.version).toBe(2)
+  })
+
+  it.each(['graph', 'components', 'removed'] as const)(
+    'restores a depth-three selection after Overview or falls back if removed (%s)',
+    async (page) => {
+      const one = { ...nodes[0]!, id: 'one', name: 'One', parentId: 'root' }
+      const two = { ...one, id: 'two', name: 'Two', parentId: 'one', childCount: 3 }
+      const leaf = { ...one, id: 'leaf', name: 'Leaf', parentId: 'two' }
+      const before = { ...leaf, id: 'before', name: 'Before' }
+      const after = { ...leaf, id: 'after', name: 'After' }
+      nodes.push(one, two)
+      const original = query.getMockImplementation()!
+      query.mockImplementation(async (request) => {
+        if (request.type === 'devtools:capabilities') return { pagedComponentTree: true }
+        if (request.type === 'components:treeChildren') {
+          const payload = request.payload as { componentId: string; cursor?: string }
+          expect(payload.componentId).toBe('two')
+          if (version === 1) return { nodes: [before, leaf, after] }
+          if (page === 'removed') return { nodes: [] }
+          if (!payload.cursor) return { nodes: [before], cursor: 'next' }
+          if (payload.cursor === 'next')
+            return { nodes: [{ ...leaf, updatedAt: version }], cursor: 'last' }
+          return { nodes: [after] }
+        }
+        return original(request)
+      })
+      await startClient()
+      const client = module.useDevtoolsClient()
+      await client.expandComponentTreeNode('two')
+      client.selectComponent('leaf')
+      await flushPromises()
+      module.setComponentPageActive(false)
+      version = 2
+      const { persistComponentSelection } =
+        await import('../../../packages/client/src/composables/component-tree-preferences')
+      if (page === 'components') persistComponentSelection('app:0:App', '/', one)
+      const Page =
+        page === 'graph'
+          ? (await import('../../../packages/client/src/pages/graph.vue')).default
+          : (await import('../../../packages/client/src/pages/components.vue')).default
+      module.setComponentPageActive(true)
+      const wrapper = mount(Page, {
+        global: {
+          directives: { tooltip: {} },
+          stubs: { DevtoolsIcon: true, InspectorState: true, ReactivityGraph: true },
+        },
+      })
+      try {
+        await vi.waitFor(() => expect(client.loading.value).toBe(false))
+        if (page === 'removed') {
+          expect(client.selectedComponentId.value).toBe('root')
+          return
+        }
+        expect(client.selectedComponentId.value).toBe('leaf')
+        expect(client.selectedComponent.value?.updatedAt).toBe(2)
+        expect(wrapper.get('[role="treeitem"][aria-selected="true"]').text()).toContain('Leaf')
+        await vi.waitFor(() => {
+          expect(
+            client.components.value
+              .filter((node) => node.parentId === 'two')
+              .map((node) => node.id),
+          ).toEqual(['before', 'leaf', 'after'])
+          const rows = wrapper.findAll('[role="treeitem"]').map((row) => row.text())
+          expect(rows).toEqual(expect.arrayContaining(['<Before>', '<Leaf>', '<After>']))
+        })
+      } finally {
+        wrapper.unmount()
+        localStorage.clear()
+      }
+    },
+  )
+
+  it('refills a partially restored branch after a later expansion page fails', async () => {
+    const root = { ...nodes[0]!, childCount: 2 }
+    const first = { ...root, parentId: root.id, id: 'first', name: 'First', childCount: 0 }
+    const last = { ...first, id: 'last', name: 'Last' }
+    nodes = [root, first, last]
+    await startClient()
+    const client = module.useDevtoolsClient()
+    client.selectComponent(last.id)
+    await flushPromises()
+    module.setComponentPageActive(false)
+    nodes = [root]
+    const original = query.getMockImplementation()!
+    let attempts = 0
+    query.mockImplementation(async (request) => {
+      if (request.type === 'devtools:capabilities') return { pagedComponentTree: true }
+      if (request.type !== 'components:treeChildren') return original(request)
+      if (!(request.payload as { cursor?: string }).cursor)
+        return { nodes: [first], cursor: 'next' }
+      if (++attempts === 1) throw new Error('Expansion expired')
+      return { nodes: [last] }
+    })
+    module.setComponentPageActive(true)
+    await vi.waitFor(() => {
+      expect(client.components.value.map((node) => node.id)).toEqual(['root', 'first', 'last'])
+      expect(attempts).toBe(2)
+    })
+  })
+
+  it('uses the saved selection when the route changes after Components mounts', async () => {
+    const layout = { ...nodes[0]!, id: 'layout', parentId: 'root', name: 'Layout' }
+    const content = { ...layout, id: 'content', name: 'Content' }
+    nodes.push(layout, content)
+    await startClient()
+    const client = module.useDevtoolsClient()
+    client.selectComponent('layout')
+    const { persistComponentSelection } =
+      await import('../../../packages/client/src/composables/component-tree-preferences')
+    persistComponentSelection('app:0:App', '/next', content)
+    const Page = (await import('../../../packages/client/src/pages/components.vue')).default
+    const wrapper = mount(Page, {
+      global: { directives: { tooltip: {} }, stubs: { DevtoolsIcon: true, InspectorState: true } },
+    })
+    try {
+      await flushPromises()
+      expect(client.selectedComponentId.value).toBe('layout')
+      query.mockResolvedValueOnce({ routes: [], currentRoute: { path: '/next' } })
+      emit({
+        type: 'inspectors:treeInvalidated',
+        time: 2,
+        appId: 'app:0',
+        inspectorId: 'router-inspector:0',
+      })
+      await flushPromises()
+      expect(client.selectedComponentId.value).toBe('content')
+    } finally {
+      wrapper.unmount()
+      localStorage.clear()
+    }
+  })
+
+  it('discards a pending read across a page change even with the same selection', async () => {
+    await startClient()
+    const stale = deferred<unknown>()
+    query.mockImplementationOnce(() => stale.promise)
+    invalidate(2)
+    module.setComponentPageActive(false)
+    version = 3
+    invalidate(3)
+    expect(stateQueries()).toHaveLength(1)
+    module.setComponentPageActive(true)
+    await flushPromises()
+    expect(stateQueries()).toHaveLength(2)
+    expect(module.useDevtoolsClient().componentState.value?.version).toBe(3)
+
+    stale.resolve({ componentId: 'root', version: 2, sections: [] })
+    await flushPromises()
+    expect(module.useDevtoolsClient().componentState.value?.version).toBe(3)
   })
 
   it('retries when a newer invalidation arrives while a state snapshot is in flight', async () => {

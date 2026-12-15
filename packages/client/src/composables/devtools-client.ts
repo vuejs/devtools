@@ -65,6 +65,8 @@ const reactivityGraphEnabled = computed(() =>
 )
 const openInEditorAvailable = computed(() => capabilities.value.openInEditor)
 
+// Standalone consumers without a router keep the original eager behavior.
+let componentPageActive = true
 let runtimeEventsReady = false
 let refreshAfterInitialSnapshot = false
 const initialTimelineLayers = new Map<string, DevtoolsRpcEvent>()
@@ -134,6 +136,7 @@ const {
   expandedValues,
   inspectorInvalidations,
   fetchComponentState,
+  discardComponentStateRead,
   resetComponentStateRequests,
   fetchInspectorState,
   selectInspectorNode,
@@ -307,6 +310,21 @@ export function useDevtoolsClient() {
   }
 }
 
+export function setComponentPageActive(active: boolean) {
+  if (componentPageActive === active) return
+  componentPageActive = active
+  // A read started before a skipped invalidation cannot satisfy the next refresh.
+  // Keep in-flight edits and the user's entry limit across page changes.
+  discardComponentStateRead()
+  if (!active) {
+    componentTreeLoader.cancel()
+    return
+  }
+  // Patches may have been skipped. A new refresh supersedes an in-flight
+  // background snapshot, including one started before the first connection.
+  if (connected.value || loading.value) void refreshData()
+}
+
 export function startDevtoolsClient() {
   connection.start()
 }
@@ -351,7 +369,9 @@ async function refreshData() {
   try {
     const [appSnapshot, nextCapabilities, pluginSnapshot] = await Promise.all([
       client.query({ type: 'apps:snapshot', payload: { includeComponentCount: false } }),
-      client.query({ type: 'devtools:capabilities' }).catch(() => ({ openInEditor: false })),
+      client
+        .query({ type: 'devtools:capabilities' })
+        .catch((): DevtoolsCapabilitiesMessage => ({ openInEditor: false })),
       client.query({ type: 'plugins:snapshot' }),
     ])
     if (!isCurrent()) return
@@ -359,17 +379,34 @@ async function refreshData() {
       ? requestedAppId
       : appSnapshot.apps[0]?.id
     const [componentSnapshot, nextRouter, inspectorSnapshot] = await Promise.all([
-      client.query({ type: 'components:treeSnapshot', appId }),
+      componentPageActive ? client.query({ type: 'components:treeSnapshot', appId }) : undefined,
       fetchRouterSnapshot(client, appId),
       fetchInspectorsSnapshot(client, appId),
     ])
     if (!isCurrent()) return
 
+    let incompleteParents: string[] = []
+    const selection = selectedComponent.value
+    if (
+      componentPageActive &&
+      componentSnapshot &&
+      selection &&
+      selection.appId === appId &&
+      nextCapabilities.pagedComponentTree &&
+      !componentSnapshot.nodes.some((node) => node.id === selection.id)
+    ) {
+      incompleteParents = await restoreSelectedPath(componentSnapshot.nodes, selection, isCurrent)
+      if (!isCurrent()) return
+    }
+
     // Commit one consistent snapshot; no awaited work may publish an older selection.
     apps.value = appSnapshot.apps
     selectedAppId.value = appId
-    components.value = componentSnapshot.nodes
-    componentTreeTruncated.value = componentSnapshot.truncated === true
+    if (componentPageActive && componentSnapshot) {
+      components.value = componentSnapshot.nodes
+      componentTreeTruncated.value = componentSnapshot.truncated === true
+      for (const id of incompleteParents) void componentTreeLoader.expand(id)
+    }
     capabilities.value = nextCapabilities
     routerSnapshot.value = nextRouter
     plugins.value = pluginSnapshot.plugins
@@ -389,7 +426,8 @@ async function refreshData() {
     void syncTimelineSettings(client)
     clearConnectionRetryTimer()
     scheduleConnectionHealthCheck()
-    if (selectedComponentId.value) void fetchComponentState(selectedComponentId.value)
+    if (componentPageActive && selectedComponentId.value)
+      void fetchComponentState(selectedComponentId.value)
   } catch (err) {
     if (!isCurrent()) return
     error.value = err instanceof Error ? err.message : String(err)
@@ -398,6 +436,59 @@ async function refreshData() {
   } finally {
     if (version === refreshVersion) loading.value = false
   }
+}
+
+// Follow the previous path, but only publish nodes confirmed by fresh expansion pages.
+async function restoreSelectedPath(
+  nodes: ComponentSnapshot[],
+  selection: ComponentSnapshot,
+  isCurrent: () => boolean,
+) {
+  const previous = new Map(components.value.map((node) => [node.id, node]))
+  const visible = new Map(nodes.map((node) => [node.id, node]))
+  const path: string[] = []
+  let current = selection
+  while (!visible.has(current.id)) {
+    const parent = current.parentId && previous.get(current.parentId)
+    if (!parent) return []
+    path.push(current.id)
+    previous.delete(current.id)
+    current = parent
+  }
+
+  const incompleteParents: string[] = []
+  let parent = visible.get(current.id)!
+  for (const id of path.reverse()) {
+    const start = nodes.length
+    let target: ComponentSnapshot | undefined
+    const loader = createComponentTreeLoader({
+      getClient: getRpcClient,
+      getAppId: () =>
+        isCurrent() && componentPageActive && selectedComponentId.value === selection.id
+          ? selection.appId
+          : undefined,
+      apply(patches) {
+        for (const patch of patches) {
+          if (patch.op !== 'insert') continue
+          // Keep earlier siblings in page order when the global loader resumes.
+          nodes.push(patch.node)
+          if (patch.node.id === id) target = patch.node
+        }
+        if (target) loader.cancel()
+      },
+      // A missing or expired branch falls back to the refreshed tree.
+      onError: () => {},
+    })
+    await loader.expand(parent.id)
+    if (!target) {
+      if (nodes.length > start) incompleteParents.push(parent.id)
+      break
+    }
+    if (parent.childCount == null || parent.childCount > nodes.length - start)
+      incompleteParents.push(parent.id)
+    parent = target
+  }
+  return incompleteParents
 }
 
 async function fetchRouterSnapshot(
@@ -496,6 +587,7 @@ function attachRuntimeEvents(client: DevtoolsRpcClient) {
     handleTimelineEvent(event)
 
     if (event.type === 'components:treePatched') {
+      if (!componentPageActive) return
       if (!event.appId || event.appId !== selectedAppId.value) return
       componentTreeLoader.observe(event.patches ?? [])
       applyComponentTreePatches(event.patches ?? [])
@@ -504,6 +596,7 @@ function attachRuntimeEvents(client: DevtoolsRpcClient) {
     }
 
     if (event.type === 'components:stateInvalidated') {
+      if (!componentPageActive) return
       const componentId = event.componentId
       if (
         componentId &&
