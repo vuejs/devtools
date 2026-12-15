@@ -712,6 +712,23 @@ describe('budget-aware initial component snapshots', () => {
     expect(measureRuntimeMessageBytes(reduced)).toBeLessThanOrEqual(10000)
   })
 
+  it('only serializes an oversized decorated level once when fallback removes no nodes', async () => {
+    fixtureRuntime(101, 100, 10000)
+    const serialize = vi.fn(() => ({ label: 'child' }))
+    const visited: string[] = []
+    runtime.setPluginHookRunner(async (_key, payload) => {
+      const node = (payload as { treeNode: { id: string; tags: unknown[] } }).treeNode
+      visited.push(node.id)
+      if (node.id !== 'app:0:root') node.tags.push({ toJSON: serialize })
+    })
+
+    const result = await runtime.query({ type: 'components:treeSnapshot', appId: 'app:0' })
+    expect(result.truncated).toBe(true)
+    expect(result.nodes).toHaveLength(1)
+    expect(visited).toHaveLength(101)
+    expect(serialize).toHaveBeenCalledTimes(100)
+  })
+
   it('skips post-hook fitting entirely when no hooks are installed', async () => {
     fixtureRuntime(101, 100)
     const fit = vi.spyOn(runtime.components, 'fitSnapshot')
