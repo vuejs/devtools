@@ -116,7 +116,7 @@ Load this repo's build unpacked from `packages/chrome` after `pnpm --filter @vue
 ```sh
 pnpm i
 pnpm build          # client before vite-plugin-vue-devtools, which copies client/dist
-pnpm play           # playground/basic — requires a prior build of kit, client, and the Vite plugin
+pnpm play           # playground/basic — requires a prior build of kit, client, agent, and the Vite plugin
 pnpm play:reactivity-graph
 pnpm test           # vitest run
 pnpm test:unit
@@ -130,7 +130,7 @@ pnpm docs           # VitePress
 After kit, client, or plugin changes that the playground must see:
 
 ```sh
-pnpm --filter @vue/devtools-kit --filter @vue/devtools-client --filter vite-plugin-vue-devtools build
+pnpm --filter @vue/devtools-kit --filter @vue/devtools-client --filter @vue/devtools-agent --filter vite-plugin-vue-devtools build
 ```
 
 `pnpm test:smoke:vite` and `pnpm test:smoke:chrome` build the packages they need. `pnpm dep:up` bumps the catalog.
