@@ -8,6 +8,7 @@ afterEach(() => vi.useRealTimers())
 it('names component events before component registration', async () => {
   const runtime = createDevtoolsRuntime()
   try {
+    await openTimelinePage(runtime)
     const fixture = createComponentTreeFixture(2)
     runtime.dispatch({
       type: 'app:init',
@@ -191,6 +192,7 @@ it('shares the pre-encoding budget between plugin and built-in events', async ()
   vi.useFakeTimers()
   const runtime = createDevtoolsRuntime({ budget: { timeline: { maxEventsPerSecond: 1 } } })
   try {
+    await openTimelinePage(runtime)
     const fixture = createComponentTreeFixture(1)
     runtime.dispatch({
       type: 'app:init',
@@ -251,7 +253,8 @@ it('limits built-in events before reading payloads and reports drops before resu
   vi.useFakeTimers()
   const runtime = createDevtoolsRuntime({ budget: { timeline: { maxEventsPerSecond: 1 } } })
   try {
-    const fixture = createComponentTreeFixture(1)
+    await openTimelinePage(runtime)
+    const fixture = createComponentTreeFixture(3, { branching: 1 })
     runtime.dispatch({
       type: 'app:init',
       app: fixture.app,
@@ -263,16 +266,18 @@ it('limits built-in events before reading payloads and reports drops before resu
     const limited = vi.fn()
     runtime.subscribe('timeline:eventAdded', events)
     runtime.subscribe('timeline:eventsLimited', limited)
-    const send = (args: unknown[]) =>
+    const child = fixture.instances[2]!
+    const send = (args: unknown[], instance = child) =>
       runtime.dispatch({
         type: 'component:emit',
         appId: 'app:0',
-        instance: fixture.instances[0]!,
+        instance,
         event: 'update',
         args,
         time: 2,
       })
-    send([])
+    send([], fixture.instances[0]!)
+    const ensure = vi.spyOn(runtime.registry, 'ensureComponentFromInstance')
     const encode = vi.spyOn(codec, 'encodeValue')
     const read = vi.fn(() => 'expensive')
     const args: unknown[] = []
@@ -280,6 +285,8 @@ it('limits built-in events before reading payloads and reports drops before resu
     send(args)
     send(args)
     await Promise.resolve()
+    expect(ensure).not.toHaveBeenCalled()
+    expect(runtime.registry.getComponentId(child)).toBeUndefined()
     expect(read).not.toHaveBeenCalled()
     expect(encode).not.toHaveBeenCalled()
     expect(events).toHaveBeenCalledTimes(1)
@@ -289,6 +296,8 @@ it('limits built-in events before reading payloads and reports drops before resu
     expect(runtime.performance.snapshot().droppedEvents).toBe(2)
     await vi.advanceTimersByTimeAsync(1_000)
     send([])
+    expect(ensure).toHaveBeenCalledExactlyOnceWith(child)
+    expect(runtime.registry.getComponentId(child)).toBe('app:0:2')
     expect(events).toHaveBeenCalledTimes(2)
     expect(encode).toHaveBeenCalled()
   } finally {

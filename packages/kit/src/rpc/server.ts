@@ -4,8 +4,10 @@ import {
   type PageScriptChannel,
 } from 'devframe/in-page-channel'
 import type { DevtoolsInPageProtocol } from './types'
+import type { TimelinePanelProtocol } from './in-page-protocol'
 import { createRpcServer } from 'devframe/rpc/server'
 import type { DevtoolsRuntime } from '../runtime'
+import { readString } from '../runtime/handlers/shared'
 import { markDevToolsClientConnected } from '../plugin/lifecycle'
 import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS, DEVTOOLS_RPC_QUERY } from './constants'
 import type { DevtoolsRpcChannel, DevtoolsRpcChannelHandle } from './channel'
@@ -26,6 +28,15 @@ export interface DevtoolsRpcServer {
 
 export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcServer {
   const componentEvents = createComponentEventFilter(runtime)
+  const timelineOwners = new Map<string, object>()
+  function removeTimelinePages(owner: object) {
+    for (const [id, connection] of timelineOwners) {
+      if (connection !== owner) continue
+      timelineOwners.delete(id)
+      runtime.removeTimelinePage(id)
+    }
+  }
+
   const functions: DevtoolsRpcServerFunctions = {
     async [DEVTOOLS_RPC_QUERY](query) {
       componentEvents.observe(query)
@@ -39,7 +50,18 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
       }
       return result
     },
-    [DEVTOOLS_RPC_COMMAND]: (command) => runtime.commandCustom(command),
+    async [DEVTOOLS_RPC_COMMAND](this: object, command) {
+      if (command.type !== 'timeline:setPageOpen') return runtime.commandCustom(command)
+      const clientId = readString(command.payload, 'clientId')
+      if (!clientId) return runtime.commandCustom(command)
+      timelineOwners.set(clientId, this)
+      try {
+        return await runtime.commandCustom(command)
+      } finally {
+        // Plugin activation can delay the command until after disconnection.
+        if (!timelineOwners.has(clientId)) runtime.removeTimelinePage(clientId)
+      }
+    },
   }
   const rpc = createRpcServer<DevtoolsRpcClientFunctions, DevtoolsRpcServerFunctions>(functions)
   const pageChannels = new Set<PageScriptChannel<DevtoolsInPageProtocol>>()
@@ -72,12 +94,45 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
 
   return {
     attachInPage(options) {
-      const channel = createPageScriptChannel<DevtoolsInPageProtocol>({
+      const handleCommand: DevtoolsRpcServerFunctions[typeof DEVTOOLS_RPC_COMMAND] = async (
+        command,
+      ) => {
+        if (command.type !== 'timeline:setPageOpen') return runtime.commandCustom(command)
+        const id = readString(command.payload, 'clientId')
+        if (!id) return runtime.commandCustom(command)
+        // In-page handlers are shared. Resolve the sending panel once per client id.
+        const panels = channel.panels
+        let owner = timelineOwners.get(id)
+        if (!owner && panels.length === 1) owner = panels[0]
+        if (!owner) {
+          const answers = panels.map((panel) => panel.call('ownsTimelinePage', id))
+          // A slow peer must not delay the panel that claimed the page.
+          owner = await Promise.any(
+            answers.map(async (answer, index) => {
+              if (await answer) return panels[index]
+              throw new Error('Timeline belongs to another panel')
+            }),
+          ).catch(() => undefined)
+          if (!owner) {
+            // Only a still-connected panel without a working handler needs the legacy fallback.
+            const results = await Promise.allSettled(answers)
+            if (
+              results.some(
+                (result, index) => result.status === 'rejected' && connections.has(panels[index]!),
+              )
+            )
+              return runtime.commandCustom(command)
+          }
+        }
+        if (!owner || !connections.has(owner)) return { status: 1 }
+        return functions[DEVTOOLS_RPC_COMMAND].call(owner, command)
+      }
+      const channel = createPageScriptChannel<TimelinePanelProtocol>({
         ...options,
         functions: {
           [DEVTOOLS_RPC_QUERY]: { handler: functions[DEVTOOLS_RPC_QUERY], jsonSerializable: false },
           [DEVTOOLS_RPC_COMMAND]: {
-            handler: functions[DEVTOOLS_RPC_COMMAND],
+            handler: handleCommand,
             jsonSerializable: false,
           },
         },
@@ -88,6 +143,7 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
         updateCollectionState()
       })
       channel.events.on('panel:disconnected', (panel) => {
+        removeTimelinePages(panel)
         connections.get(panel)?.()
         connections.delete(panel)
         if (connections.size === 0) eventBuffer.clear()
@@ -114,6 +170,7 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
       return {
         dispose() {
           if (!connections.has(channel)) return
+          if (client) removeTimelinePages(client)
           client?.$close()
           connections.get(channel)?.()
           connections.delete(channel)
@@ -134,6 +191,7 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
       rpc.clients.forEach((client) => client.$close())
       connections.forEach((dispose) => dispose())
       connections.clear()
+      timelineOwners.clear()
       rpc.updateChannels((channels) => {
         channels.splice(0, channels.length)
       })

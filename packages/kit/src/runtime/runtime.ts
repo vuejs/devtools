@@ -55,6 +55,7 @@ export interface DevtoolsRuntime extends RuntimeRequests {
   /** Whether the Timeline, update highlighting or Vapor update detection uses this measure. */
   isPerfEventUsed(type: 'perf:start' | 'perf:end', instance: unknown, phase: string): boolean
   setCollectionActive(active: boolean, attachedClients?: number): void
+  removeTimelinePage(clientId: string): void
   dispatch(event: RuntimeEvent): void
   registerQuery<T>(type: string, handler: RuntimeQueryHandler<T>): () => void
   registerCommand<Payload = unknown>(
@@ -318,6 +319,9 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         !!highlight?.isEnabled() ||
         (type === 'perf:end' && isVaporUpdateMeasure(instance, phase))
       )
+    },
+    removeTimelinePage(clientId) {
+      timeline?.removePage(clientId)
     },
     setCollectionActive(active, clientCount = attachedClients) {
       collectionActive = active

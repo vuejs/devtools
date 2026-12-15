@@ -183,6 +183,55 @@ describe('runtime RPC integration', () => {
     ])
   })
 
+  it('stops built-in events when the only open Timeline disconnects', async () => {
+    runtime = createDevtoolsRuntime()
+    const host = createDevtoolsRpcServer(runtime)
+    server = host
+    const connect = () => {
+      const [page, panel] = createRpcChannelPair()
+      const connection = host.attach(page)
+      return createDevtoolsRpcClient({ channel: panel, disposeChannel: () => connection.dispose() })
+    }
+    const open = (panel: DevtoolsRpcClient, clientId: string) =>
+      panel.command({
+        type: 'timeline:setPageOpen',
+        payload: { clientId, revision: 1, open: true },
+      })
+    const emit = () => {
+      runtime!.dispatch({
+        type: 'component:emit',
+        appId: 'app:0',
+        instance: {},
+        event: 'change',
+        args: [],
+        time: 1,
+      })
+      window.dispatchEvent(new KeyboardEvent('keydown'))
+      window.dispatchEvent(new MouseEvent('click'))
+    }
+    client = connect()
+    const layers: string[] = []
+    client.onEvent((event) => {
+      if (event.type === 'timeline:eventAdded') layers.push(event.layerId!)
+    })
+    const a = connect()
+    await open(a, 'a')
+    emit()
+    await vi.waitFor(() => expect(layers).toEqual(['component-event', 'keyboard', 'mouse']))
+    a.dispose()
+    layers.length = 0
+    emit()
+    const reconnected = connect()
+    try {
+      await open(reconnected, 'new')
+      emit()
+      await vi.waitFor(() => expect(layers.length).toBeGreaterThan(0))
+      expect(layers).toEqual(['component-event', 'keyboard', 'mouse'])
+    } finally {
+      reconnected.dispose()
+    }
+  })
+
   it('activates collection only while an RPC client is attached', () => {
     const [serverChannel] = createRpcChannelPair()
     runtime = createDevtoolsRuntime({ collectionInitiallyActive: false })
