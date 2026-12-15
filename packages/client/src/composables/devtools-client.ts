@@ -13,7 +13,8 @@ import type {
 import { supportsReactivityGraphVueVersion } from '@vue/devtools-kit'
 import type { DevToolsRpcClient } from '@vitejs/devtools-kit/client'
 import type { DevtoolsRpcClient, DevtoolsRpcEvent } from '@vue/devtools-kit/client'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, type Ref } from 'vue'
+import { parseComponentFilter } from './component-tree'
 import { applyComponentTreePatches as patchComponentTree } from '../utils/component-tree-patches'
 import { createDevtoolsConnection } from './devtools-connection'
 import { createDevtoolsTimeline } from './devtools-timeline'
@@ -40,6 +41,7 @@ const emptyRouterSnapshot: RouterSnapshotMessage = { routes: [] }
 const apps = shallowRef<AppSnapshot[]>([])
 const components = shallowRef<ComponentSnapshot[]>([])
 const componentTreeTruncated = ref(false)
+const componentTreeSnapshotCount = ref(0)
 const inspectors = shallowRef<CustomInspectorSnapshot[]>([])
 const plugins = shallowRef<PluginSnapshot[]>([])
 const routerSnapshot = ref<RouterSnapshotMessage>(emptyRouterSnapshot)
@@ -325,6 +327,53 @@ export function setComponentPageActive(active: boolean) {
   if (connected.value || loading.value) void refreshData()
 }
 
+// Search the live tree, then load the missing paths through the normal paged
+// loader so clearing the filter never leaves a partially populated branch.
+export function useComponentTreeSearch(filter: Ref<string>) {
+  watch(
+    [filter, componentTreeSnapshotCount, selectedAppId, connected],
+    ([text, count, appId, isConnected], [previousText, previousCount], onCleanup) => {
+      if (!componentTreeTruncated.value || !appId || !isConnected) return
+      // App and connection changes cancel stale work until the next snapshot commits.
+      if (count === previousCount && text === previousText) return
+      const term = parseComponentFilter(text).positive.find(
+        ({ field }) => field === 'all' || field === 'file',
+      )
+      if (!term) return
+      let stale = false
+      const timer = setTimeout(async () => {
+        const result = await getRpcClient()
+          ?.query({
+            type: 'components:search',
+            appId,
+            payload: { filter: term.value, includeAncestors: true },
+          })
+          .catch(() => undefined)
+        if (stale || !result || result.appId !== appId) return
+        const loaded = new Set(components.value.map((node) => node.id))
+        const parents = new Set<string>()
+        for (const node of result.nodes) {
+          if (node.parentId && !loaded.has(node.id)) parents.add(node.parentId)
+        }
+        for (const id of parents) {
+          if (stale) return
+          if (!components.value.some((node) => node.id === id)) continue
+          await componentTreeLoader.expand(id)
+        }
+      }, 150)
+      onCleanup(() => {
+        stale = true
+        clearTimeout(timer)
+      })
+    },
+  )
+  return computed(() =>
+    componentTreeTruncated.value
+      ? 'Tree partially loaded. Expand branches to search more components.'
+      : 'No matching components',
+  )
+}
+
 export function startDevtoolsClient() {
   connection.start()
 }
@@ -379,7 +428,14 @@ async function refreshData() {
       ? requestedAppId
       : appSnapshot.apps[0]?.id
     const [componentSnapshot, nextRouter, inspectorSnapshot] = await Promise.all([
-      componentPageActive ? client.query({ type: 'components:treeSnapshot', appId }) : undefined,
+      // Defer wide levels to the existing 256-node expansion pages.
+      componentPageActive
+        ? client.query({
+            type: 'components:treeSnapshot',
+            appId,
+            payload: { maxInitialNodes: 1024 },
+          })
+        : undefined,
       fetchRouterSnapshot(client, appId),
       fetchInspectorsSnapshot(client, appId),
     ])
@@ -405,6 +461,7 @@ async function refreshData() {
     if (componentPageActive && componentSnapshot) {
       components.value = componentSnapshot.nodes
       componentTreeTruncated.value = componentSnapshot.truncated === true
+      componentTreeSnapshotCount.value++
       for (const id of incompleteParents) void componentTreeLoader.expand(id)
     }
     capabilities.value = nextCapabilities

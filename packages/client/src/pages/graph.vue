@@ -5,7 +5,7 @@ import InspectorTree from '@components/common/InspectorTree.vue'
 import { Pane, Splitpanes } from 'splitpanes'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { buildComponentTree } from '../composables/component-tree'
-import { useDevtoolsClient } from '../composables/devtools-client'
+import { useComponentTreeSearch, useDevtoolsClient } from '../composables/devtools-client'
 import { graphError, graphPageOpen } from '../composables/devtools-state'
 
 interface GraphPageAction {
@@ -21,11 +21,14 @@ interface GraphPageAction {
 const {
   apps,
   cancelComponentInspection,
+  cancelComponentTreeExpansion,
   componentInspecting,
   components,
+  componentTreeTruncated,
   componentState,
   componentStateLoading,
   error,
+  expandComponentTreeNode,
   highlightComponent,
   inspectComponentInPage,
   reactivityGraphEnabled,
@@ -38,6 +41,7 @@ const {
 const container = ref<HTMLElement>()
 const horizontal = ref(false)
 const filterComponentName = ref('')
+const noMatchingText = useComponentTreeSearch(filterComponentName)
 
 let observer: ResizeObserver | undefined
 
@@ -120,6 +124,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   graphPageOpen.value = false
+  cancelComponentTreeExpansion()
   observer?.disconnect()
   window.removeEventListener('keydown', handleGraphKeydown)
   if (componentInspecting.value) void cancelComponentInspection()
@@ -141,15 +146,18 @@ onUnmounted(() => {
               v-model:filter="filterComponentName"
               :actions="componentTreeActions"
               component-labels
+              :collapse-unloaded="componentTreeTruncated"
               :default-expand-depth="99"
               :empty-text="error ?? 'No components'"
               :nodes="componentTreeNodes"
-              no-matching-text="No matching components"
+              :no-matching-text="noMatchingText"
               placeholder="Find components..."
               :selected-node-id="selectedComponentId"
               state-key="reactivity-graph-components"
               :refresh-visible="false"
               @action="runComponentTreeAction"
+              @expand="(componentId) => void expandComponentTreeNode(componentId)"
+              @collapse="cancelComponentTreeExpansion"
               @hover="(componentId) => void highlightComponent(componentId)"
               @leave="() => void unhighlightComponent()"
               @select="(componentId) => void selectComponent(componentId)"

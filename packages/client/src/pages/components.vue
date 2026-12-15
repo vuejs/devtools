@@ -13,7 +13,7 @@ import {
   readStoredComponentSelection,
   toggleFavoriteComponent,
 } from '../composables/component-tree-preferences'
-import { useDevtoolsClient } from '../composables/devtools-client'
+import { useComponentTreeSearch, useDevtoolsClient } from '../composables/devtools-client'
 import { useDevtoolsSettings } from '../composables/settings'
 
 interface ComponentPageAction {
@@ -57,6 +57,7 @@ const container = ref<HTMLElement>()
 const horizontal = ref(false)
 const isTreeMounted = ref(false)
 const filterComponentName = ref('')
+const noMatchingText = useComponentTreeSearch(filterComponentName)
 const filterStateName = ref('')
 const componentRenderCode = ref('')
 const componentRenderCodeVisible = ref(false)
@@ -313,7 +314,7 @@ onUnmounted(() => {
           :default-expand-depth="2"
           :empty-text="error ?? 'No components'"
           :nodes="componentTreeNodes"
-          no-matching-text="No matching components"
+          :no-matching-text="noMatchingText"
           placeholder="Find components..."
           :selected-node-id="isTreeMounted ? selectedComponent?.id : undefined"
           :state-key="componentSelectionScope"

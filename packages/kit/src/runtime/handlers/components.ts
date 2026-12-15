@@ -58,6 +58,7 @@ export function registerComponentHandlers(
     const snapshot = runtime.components.snapshot(
       query.appId,
       hasHooks ? Number.POSITIVE_INFINITY : maxBytes,
+      hasHooks ? undefined : readNumber(query.payload, 'maxInitialNodes'),
     )
     if (!hasHooks) return snapshot
     const filter = readString(query.payload, 'filter') ?? ''
@@ -69,7 +70,12 @@ export function registerComponentHandlers(
 
   runtime.registerQuery<ComponentTreeSnapshotMessage>('components:search', async (query) => {
     const filter = readString(query.payload, 'filter') ?? ''
-    const snapshot = runtime.components.search(query.appId, filter)
+    const snapshot = runtime.components.search(
+      query.appId,
+      filter,
+      undefined,
+      readBoolean(query.payload, 'includeAncestors') === true,
+    )
     if (runtime.hasPluginHook('visitComponentTree'))
       await applyVisitComponentTreeHooks(runtime, snapshot.nodes, filter)
     return snapshot

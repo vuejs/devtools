@@ -245,11 +245,9 @@ function isTreeNodeCollapsed(node: InspectorTreeNode, depth: number): boolean {
     return false
   }
   if (collapsedNodeIds.value.has(nodeId)) return true
+  if (props.collapseUnloaded && node.hasChildren && !node.children?.length) return true
   if (expandedNodeIds.value.has(nodeId)) return false
-  return (
-    (props.collapseUnloaded && !!node.hasChildren && !node.children?.length) ||
-    depth >= props.defaultExpandDepth
-  )
+  return depth >= props.defaultExpandDepth
 }
 
 function expandNodeAncestors(nodeId: string) {
