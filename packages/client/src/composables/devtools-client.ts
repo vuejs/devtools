@@ -63,7 +63,6 @@ const pageCount = computed(() => {
 const reactivityGraphEnabled = computed(() =>
   supportsReactivityGraphVueVersion(selectedApp.value?.version),
 )
-const totalComponents = computed(() => apps.value.reduce((sum, app) => sum + app.componentCount, 0))
 const openInEditorAvailable = computed(() => capabilities.value.openInEditor)
 
 let runtimeEventsReady = false
@@ -185,6 +184,50 @@ watch([connected, () => settings.highlightUpdates], ([isConnected, highlightUpda
     .catch(() => {})
 })
 
+// Counting walks every mounted instance. Only subscribe while Overview is mounted.
+export function useOverviewComponentCount() {
+  const count = ref<number>()
+  const status = ref<'loading' | 'ready' | 'error' | 'disconnected'>('loading')
+  const retryCount = ref(0)
+  watch(
+    [apps, runtimeVersion, connected, retryCount],
+    async ([current, version, isConnected], [previous, previousVersion], onCleanup) => {
+      const ids = new Set(current.map((app) => app.id))
+      const sameApps = (list: AppSnapshot[]) =>
+        list.length === ids.size && list.every((app) => ids.has(app.id))
+      if (!isConnected || version !== previousVersion || !previous || !sameApps(previous))
+        count.value = undefined
+      if (!isConnected) {
+        status.value = 'disconnected'
+        return
+      }
+      if (!current.length) {
+        count.value = 0
+        status.value = 'ready'
+        return
+      }
+      status.value = 'loading'
+      let stale = false
+      onCleanup(() => {
+        stale = true
+      })
+      const snapshot = await getRpcClient()
+        ?.query({ type: 'apps:snapshot' })
+        .catch(() => undefined)
+      if (stale || !connected.value || version !== runtimeVersion.value || apps.value !== current)
+        return
+      if (!snapshot || !sameApps(snapshot.apps)) {
+        status.value = 'error'
+        return
+      }
+      count.value = snapshot.apps.reduce((sum, app) => sum + app.componentCount, 0)
+      status.value = 'ready'
+    },
+    { immediate: true },
+  )
+  return { count, status, retry: () => retryCount.value++ }
+}
+
 export function useDevtoolsClient() {
   return {
     apps,
@@ -218,7 +261,6 @@ export function useDevtoolsClient() {
     disabledTimelineLayerIds,
     timelineLayers,
     timelineRecording,
-    totalComponents,
     callInspectorAction,
     callInspectorNodeAction,
     openInEditorAvailable,
@@ -308,7 +350,7 @@ async function refreshData() {
   loading.value = true
   try {
     const [appSnapshot, nextCapabilities, pluginSnapshot] = await Promise.all([
-      client.query({ type: 'apps:snapshot' }),
+      client.query({ type: 'apps:snapshot', payload: { includeComponentCount: false } }),
       client.query({ type: 'devtools:capabilities' }).catch(() => ({ openInEditor: false })),
       client.query({ type: 'plugins:snapshot' }),
     ])

@@ -38,7 +38,11 @@ interface StateEdit {
 
 /** Built-in request contracts. Extend these interfaces to type additional registered methods. */
 export interface RuntimeQueryMap {
-  'apps:snapshot': { payload: undefined; result: AppsSnapshotMessage }
+  'apps:snapshot': {
+    /** Set to false to skip walking the live tree and return zero for componentCount. */
+    payload: { includeComponentCount?: boolean } | undefined
+    result: AppsSnapshotMessage
+  }
   'devtools:capabilities': { payload: undefined; result: DevtoolsCapabilitiesMessage }
   'runtime:health': {
     payload: undefined
