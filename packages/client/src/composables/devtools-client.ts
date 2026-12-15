@@ -50,6 +50,8 @@ const selectedComponentId = ref<string>()
 const loading = ref(false)
 const runtimeVersion = ref(0)
 let refreshVersion = 0
+const invalidatedTrees = new Set<string>()
+let recoveryPatches: ComponentTreePatch[] | undefined
 const lastUpdatedAt = ref<number>()
 const capabilities = ref<DevtoolsCapabilitiesMessage>({ openInEditor: false })
 const selectedApp = computed(
@@ -319,6 +321,8 @@ export function setComponentPageActive(active: boolean) {
   // Keep in-flight edits and the user's entry limit across page changes.
   discardComponentStateRead()
   if (!active) {
+    invalidatedTrees.clear()
+    recoveryPatches = undefined
     componentTreeLoader.cancel()
     return
   }
@@ -384,6 +388,8 @@ export function stopDevtoolsClient() {
 
 function invalidateRefresh() {
   refreshVersion++
+  invalidatedTrees.clear()
+  recoveryPatches = undefined
   loading.value = false
   connected.value = false
   runtimeVersion.value++
@@ -391,6 +397,7 @@ function invalidateRefresh() {
 
 async function refreshData() {
   componentTreeLoader.cancel()
+  recoveryPatches = undefined
   const version = ++refreshVersion
   const requestedAppId = selectedAppId.value
   const isCurrent = () => version === refreshVersion && requestedAppId === selectedAppId.value
@@ -428,14 +435,7 @@ async function refreshData() {
       ? requestedAppId
       : appSnapshot.apps[0]?.id
     const [componentSnapshot, nextRouter, inspectorSnapshot] = await Promise.all([
-      // Defer wide levels to the existing 256-node expansion pages.
-      componentPageActive
-        ? client.query({
-            type: 'components:treeSnapshot',
-            appId,
-            payload: { maxInitialNodes: 1024 },
-          })
-        : undefined,
+      componentPageActive ? queryComponentTree(client, appId) : undefined,
       fetchRouterSnapshot(client, appId),
       fetchInspectorsSnapshot(client, appId),
     ])
@@ -491,7 +491,55 @@ async function refreshData() {
     disconnectRpcClient()
     scheduleConnectionRetry()
   } finally {
-    if (version === refreshVersion) loading.value = false
+    if (version === refreshVersion) {
+      loading.value = false
+      const appId = selectedAppId.value
+      if (componentPageActive && appId && invalidatedTrees.has(appId))
+        void refreshInvalidatedTree(client, appId)
+      invalidatedTrees.clear()
+    }
+  }
+}
+
+function queryComponentTree(client: DevtoolsRpcClient, appId?: string) {
+  // Defer wide levels to the existing 256-node expansion pages.
+  return client.query({
+    type: 'components:treeSnapshot',
+    appId,
+    payload: { maxInitialNodes: 1024 },
+  })
+}
+
+// Backpressure can skip a render without changing the app list. Refresh only
+// this tree, replaying live patches that overtake the snapshot or its pages.
+async function refreshInvalidatedTree(client: DevtoolsRpcClient, appId: string) {
+  const patches: ComponentTreePatch[] = []
+  recoveryPatches = patches
+  const isCurrent = () =>
+    recoveryPatches === patches && selectedAppId.value === appId && componentPageActive
+  componentTreeLoader.cancel()
+  try {
+    const snapshot = await queryComponentTree(client, appId)
+    if (!isCurrent()) return
+    const selection = selectedComponent.value
+    const incomplete =
+      selection &&
+      capabilities.value.pagedComponentTree &&
+      !snapshot.nodes.some((node) => node.id === selection.id)
+        ? await restoreSelectedPath(snapshot.nodes, selection, isCurrent)
+        : []
+    if (!isCurrent()) return
+    components.value = patchComponentTree(snapshot.nodes, patches)
+    componentTreeTruncated.value = snapshot.truncated === true
+    componentTreeSnapshotCount.value++
+    lastUpdatedAt.value = Date.now()
+    discardComponentStateRead()
+    if (selectedComponent.value) void fetchComponentState(selectedComponent.value.id)
+    for (const id of incomplete) void componentTreeLoader.expand(id)
+  } catch (err) {
+    if (isCurrent()) error.value = formatCommandError(err, 'Unable to refresh the component tree')
+  } finally {
+    if (recoveryPatches === patches) recoveryPatches = undefined
   }
 }
 
@@ -628,6 +676,13 @@ function resetFrameScopedState() {
 
 function attachRuntimeEvents(client: DevtoolsRpcClient) {
   listenRuntimeEvents(client, (event) => {
+    if (event.type === 'components:treeInvalidated') {
+      if (!componentPageActive || !event.appId) return
+      if (loading.value) invalidatedTrees.add(event.appId)
+      else if (runtimeEventsReady && event.appId === selectedAppId.value)
+        void refreshInvalidatedTree(client, event.appId)
+      return
+    }
     if (!runtimeEventsReady) {
       // Before the first snapshot, retain only plugin discovery notifications.
       // Tree patches remain ignored, matching the previous late subscription.
@@ -646,6 +701,7 @@ function attachRuntimeEvents(client: DevtoolsRpcClient) {
     if (event.type === 'components:treePatched') {
       if (!componentPageActive) return
       if (!event.appId || event.appId !== selectedAppId.value) return
+      if (event.patches) recoveryPatches?.push(...event.patches)
       componentTreeLoader.observe(event.patches ?? [])
       applyComponentTreePatches(event.patches ?? [])
       lastUpdatedAt.value = Date.now()

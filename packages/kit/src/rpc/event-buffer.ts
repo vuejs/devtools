@@ -10,8 +10,6 @@ interface SerializedEvent {
 
 interface BufferedRuntimeEvent {
   event: DevtoolsRpcEvent
-  key?: string
-  dropped?: boolean
 }
 
 // Events flush on a timer instead of a microtask so their serialization and posting
@@ -36,7 +34,7 @@ export interface CreateRuntimeEventBufferOptions {
 export function createRuntimeEventBuffer(
   options: CreateRuntimeEventBufferOptions,
 ): RuntimeEventBuffer {
-  const entries: BufferedRuntimeEvent[] = []
+  const entries = new Set<BufferedRuntimeEvent>()
   const keyedEntries = new Map<string, BufferedRuntimeEvent>()
   // Keyed events coalesce, so only events without a key can grow the buffer without bound.
   const unkeyedEntries: BufferedRuntimeEvent[] = []
@@ -85,8 +83,8 @@ export function createRuntimeEventBuffer(
 
     // Tree patches merge in place, so the entry must own its array, not the runtime's.
     if (event.patches) event.patches = [...event.patches]
-    const entry: BufferedRuntimeEvent = { event, key }
-    entries.push(entry)
+    const entry: BufferedRuntimeEvent = { event }
+    entries.add(entry)
     if (key) keyedEntries.set(key, entry)
     else unkeyedEntries.push(entry)
     updateMetrics()
@@ -115,7 +113,7 @@ export function createRuntimeEventBuffer(
   async function flushBatch(current: number): Promise<void> {
     if (flushTimer) clearTimeout(flushTimer)
     flushTimer = undefined
-    if (!entries.length && !timelineLimits.size) {
+    if (!entries.size && !timelineLimits.size) {
       setBackpressurePaused(false)
       return
     }
@@ -123,8 +121,8 @@ export function createRuntimeEventBuffer(
     const countsByLayer = timelineLimits
     timelineLimits = new Map()
     const events: DevtoolsRpcEvent[] = []
-    for (const entry of entries) if (!entry.dropped) events.push(entry.event)
-    entries.length = 0
+    for (const entry of entries) events.push(entry.event)
+    entries.clear()
     unkeyedEntries.length = 0
     keyedEntries.clear()
     updateMetrics()
@@ -160,7 +158,7 @@ export function createRuntimeEventBuffer(
     }
     if (emitted) options.performance.recordEmitted(emitted)
 
-    if (entries.length || timelineLimits.size) scheduleFlush()
+    if (entries.size || timelineLimits.size) scheduleFlush()
   }
 
   function* serializeBatch(
@@ -241,7 +239,7 @@ export function createRuntimeEventBuffer(
     running = undefined
     if (flushTimer) clearTimeout(flushTimer)
     flushTimer = undefined
-    entries.length = 0
+    entries.clear()
     unkeyedEntries.length = 0
     keyedEntries.clear()
     timelineEventTimes.length = 0
@@ -265,7 +263,7 @@ export function createRuntimeEventBuffer(
   function dropOldest(): void {
     const dropped = unkeyedEntries.shift()
     if (!dropped) return
-    dropped.dropped = true
+    entries.delete(dropped)
     options.performance.recordDropped()
     if (dropped.event.type === 'timeline:eventAdded') recordTimelineLimit(dropped.event, 'dropped')
   }
@@ -294,7 +292,7 @@ export function createRuntimeEventBuffer(
 
   function updateMetrics(): void {
     // Sizes are only known when a flush serializes the batch.
-    options.performance.setBuffer(unkeyedEntries.length + keyedEntries.size, 0)
+    options.performance.setBuffer(entries.size, 0)
   }
 
   return { clear, enqueue, flush }
@@ -362,6 +360,8 @@ function getCoalescingKey(event: DevtoolsRpcEvent): string | undefined {
       return `tree:${event.appId}`
     case 'components:stateInvalidated':
       return `state:${event.appId}:${event.componentId}`
+    case 'components:treeInvalidated':
+      return `tree-invalidated:${event.appId}`
     case 'inspectors:treeInvalidated':
       return `inspector-tree:${event.appId ?? 'all'}:${event.inspectorId}`
     case 'inspectors:stateInvalidated':

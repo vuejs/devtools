@@ -76,12 +76,20 @@ export function installDevtoolsHook(options: InstallDevtoolsHookOptions): Instal
 
   for (const eventName of eventNames) {
     const collectedWhileInactive = COLLECTED_WHILE_INACTIVE.has(eventName)
+    const componentChange =
+      eventName === 'component:added' ||
+      eventName === 'component:updated' ||
+      eventName === 'component:removed'
     disposers.push(
       hook.on(eventName, (...payload: unknown[]) => {
         trackVaporChild(options.runtime, eventName, payload)
         // The runtime drops these while no client is attached. Skip building the event
         // so every render of an app with DevTools closed stays close to a bare hook.
-        if (!collectedWhileInactive && !options.runtime.isCollectionActive()) {
+        if (
+          !collectedWhileInactive &&
+          !options.runtime.isCollectionActive() &&
+          !(componentChange && options.runtime.isCollectionPaused())
+        ) {
           options.runtime.performance.recordReceived()
           options.runtime.performance.recordDropped()
           return

@@ -21,6 +21,7 @@ import { createRuntimeScheduler, type RuntimeScheduler } from './scheduler'
 import { ComponentStateCollector } from './state'
 import { createRuntimeTimeline, type RuntimeTimelineController } from './timeline'
 import type {
+  AppId,
   MaybePromise,
   RuntimeCommand,
   RuntimeCommandResult,
@@ -53,6 +54,7 @@ export interface DevtoolsRuntime extends RuntimeRequests {
   readonly registry: RuntimeRegistry
   readonly scheduler: RuntimeScheduler
   isCollectionActive(): boolean
+  isCollectionPaused(): boolean
   /** Whether the Timeline, update highlighting or Vapor update detection uses this measure. */
   isPerfEventUsed(type: 'perf:start' | 'perf:end', instance: unknown, phase: string): boolean
   setCollectionActive(active: boolean, attachedClients?: number): void
@@ -104,6 +106,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
   let collectionActive = options.collectionInitiallyActive ?? true
   let addSeed = 0
   let attachedClients = 0
+  const staleTreeAppIds = new Set<AppId>()
 
   // `dispatchRaw` is false when the raw hook event was already dispatched, as for
   // deferred adds, so subscribers see each add once and before its remove.
@@ -138,6 +141,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         cancelComponentInspection()
         const appId = result && 'components' in result ? result.id : undefined
         if (result && 'components' in result) {
+          staleTreeAppIds.delete(result.id)
           components.removeApp(result.id)
           componentState.forgetAppVersions(result.components)
         }
@@ -243,8 +247,17 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     dispatch(event) {
       performance.recordReceived()
       if (!collectionActive && !isLowOverheadEvent(event)) {
-        performance.recordDropped()
-        return
+        // Track apps with skipped changes for one tree refresh on resume.
+        // Process removals now so the registry and state versions stay current.
+        if (
+          attachedClients &&
+          (event.type === 'component:add' || event.type === 'component:update')
+        )
+          staleTreeAppIds.add(event.appId)
+        if (!attachedClients || event.type !== 'component:remove') {
+          performance.recordDropped()
+          return
+        }
       }
 
       if (event.type === 'component:update') {
@@ -316,6 +329,9 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     isCollectionActive() {
       return collectionActive
     },
+    isCollectionPaused() {
+      return !collectionActive && attachedClients > 0
+    },
     isPerfEventUsed(type, instance, phase) {
       return (
         !!timeline?.isPerformanceRecorded() ||
@@ -331,6 +347,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
       collectionActive = active
       attachedClients = clientCount
       if (!active && clientCount === 0) {
+        staleTreeAppIds.clear()
         cancelComponentInspection()
         highlight?.clear()
         timeline?.resetPages()
@@ -341,6 +358,13 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         timelineValueHandles.clear()
       }
       performance.setCollectionState(active, attachedClients)
+      if (active && staleTreeAppIds.size) {
+        for (const appId of staleTreeAppIds) {
+          if (registry.getApp(appId))
+            events.dispatch({ type: 'components:treeInvalidated', appId, time: Date.now() })
+        }
+        staleTreeAppIds.clear()
+      }
     },
     query: query as RuntimeRequests['query'],
     command,
