@@ -50,7 +50,11 @@ export function registerComponentHandlers(
 
   runtime.registerQuery<ComponentTreeSnapshotMessage>('components:treeSnapshot', async (query) => {
     const maxBytes = runtime.budget.transport.maxMessageBytes
-    const hasHooks = runtime.hasPluginHook('visitComponentTree')
+    // Match the app selected by snapshot, including queries without an explicit id.
+    const record = query.appId
+      ? runtime.registry.getApp(query.appId)
+      : runtime.registry.listApps()[0]
+    const hasHooks = runtime.hasPluginHook('visitComponentTree', record?.app)
     const snapshot = runtime.components.snapshot(
       query.appId,
       hasHooks ? Number.POSITIVE_INFINITY : maxBytes,

@@ -44,7 +44,7 @@ export interface RefreshComponentTreeOptions {
   maxDepth?: number
   rootComponentId?: ComponentId
   time?: number
-  continueAfter?: (record: ComponentRecord) => boolean
+  continueAfter?: (record: ComponentRecord, depth: number) => boolean
 }
 
 export interface AppRecord {
@@ -365,7 +365,7 @@ export class RuntimeRegistry {
       })
       if (!record || record.hidden) return
       records.push(record)
-      if (options.continueAfter?.(record) === false) {
+      if (options.continueAfter?.(record, depth) === false) {
         stopped = true
         return
       }

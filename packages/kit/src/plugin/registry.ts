@@ -36,7 +36,7 @@ export interface PluginController {
   register(descriptor: PluginDescriptor, setupFn: PluginSetupFunction): Promise<PluginApiAdapter>
   activate(): Promise<void>
   isActivating(): boolean
-  hasHook(key: string): boolean
+  hasHook(key: string, app?: object): boolean
   callHook(key: string, payload: unknown): Promise<void>
   callHookFor(pluginId: string, key: string, payload: unknown): Promise<void>
   dispose(): void
@@ -170,9 +170,12 @@ export function createPluginController(runtime: DevtoolsRuntime): PluginControll
     register,
     activate,
     isActivating: () => activating,
-    hasHook(key) {
+    hasHook(key, app) {
+      const payload = { app }
       return [...plugins.values()].some((plugin) =>
-        plugin.adapters.some((adapter) => adapter.hasHook(key)),
+        plugin.adapters.some(
+          (adapter) => adapter.hasHook(key) && acceptsApp(adapter.descriptor, payload),
+        ),
       )
     },
     async callHook(key, payload) {
