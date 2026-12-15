@@ -353,11 +353,12 @@ export function registerComponentHandlers(
       remove,
       type: readString(payload, 'stateType'),
     }
+    const instance = record.instance
     await runtime.callPluginHook('editComponentState', {
       app: runtime.registry.getApp(record.appId)?.app,
       inspectorId: 'components',
       nodeId: componentId,
-      componentInstance: record.instance,
+      componentInstance: instance,
       path,
       type: readString(payload, 'stateType') ?? sectionId,
       state,
@@ -371,6 +372,9 @@ export function registerComponentHandlers(
     const nativeSection = ['props', 'data', 'setup', 'computed'].includes(sectionId)
     if (!changed && nativeSection)
       return { status: 0, error: 'State path was not editable or no plugin handled the edit' }
+
+    if (runtime.registry.getComponent(componentId, record.appId)?.instance !== instance)
+      return { status: 1 }
 
     runtime.events.dispatch({
       type: 'components:stateInvalidated',
