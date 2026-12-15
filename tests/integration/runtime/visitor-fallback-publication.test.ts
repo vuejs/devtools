@@ -26,10 +26,16 @@ it.each(['update', 'remove', 'add', 'pause', 'reorder'])(
     try {
       rt.dispatch({ type: 'app:init', app, version: '3.5.0', vueTypes: {}, time: 1 })
       const visits = new Set<object>()
+      const updates: object[] = []
+      let isSnapshotComplete = false
       const walks = vi.spyOn(rt.registry, 'readSnapshotChildren')
       rt.setPluginHookRunner(async (_, payload) => {
         const instance = (payload as { componentInstance: object }).componentInstance
         await Promise.resolve()
+        if (isSnapshotComplete) {
+          updates.push(instance)
+          return
+        }
         expect(visits.has(instance)).toBe(false)
         visits.add(instance)
         // Force two structural retries. Each attempt starts with the next unvisited instance.
@@ -82,13 +88,19 @@ it.each(['update', 'remove', 'add', 'pause', 'reorder'])(
           if (patch.op === 'remove' && patch.id === childId) patches.push('remove')
         }
       })
+      // Snapshot retries cannot replay visitors. A new visible render gets its own visit.
+      isSnapshotComplete = true
+      expect(rt.components.isVisible(appId, childId)).toBe(true)
+      expect(rt.hasPluginHook('visitComponentTree', app)).toBe(true)
       child.type.name = 'After'
       rt.dispatch({ type: 'component:update', appId, instance: child, parent: root, time: 5 })
-      await rt.scheduler.flush()
+      await vi.waitFor(() => expect(updates).toHaveLength(1))
+      expect(updates[0]).toBe(child)
       root.subTree.children = root.subTree.children.filter((entry) => entry.component !== child)
       rt.dispatch({ type: 'component:remove', appId, instance: child, time: 6 })
       await rt.scheduler.flush()
       expect.soft(patches).toEqual(['update', 'remove'])
+      expect(updates).toHaveLength(1)
     } finally {
       rt.dispose()
     }

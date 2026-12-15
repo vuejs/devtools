@@ -567,7 +567,7 @@ async function applyVisitComponentTreeHooks(
   }
 }
 
-async function visitNode(
+export async function visitNode(
   runtime: DevtoolsRuntime,
   node: ComponentSnapshot,
   instance: object,

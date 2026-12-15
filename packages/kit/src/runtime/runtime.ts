@@ -7,16 +7,16 @@ import {
   type ComponentInspectorDockController,
   setComponentInspectorDockController,
 } from './component-inspector'
-import { ComponentTreeStore } from './components'
+import { ComponentTreeStore, type ComponentTreePatchBatch } from './components'
 import { createRuntimeEventLog, type RuntimeEventLog } from './events'
-import { registerComponentHandlers } from './handlers/components'
+import { registerComponentHandlers, visitNode } from './handlers/components'
 import { registerInspectorHandlers } from './handlers/inspectors'
 import { registerRouterHandlers } from './handlers/router'
 import { readBoolean } from './handlers/shared'
 import { registerTimelineHandlers } from './handlers/timeline'
 import { RuntimeInspectorStore } from './inspectors'
 import { createRuntimePerformanceMonitor, type RuntimePerformanceMonitor } from './performance'
-import { RuntimeRegistry } from './registry'
+import { type ComponentRecord, type ComponentSnapshot, RuntimeRegistry } from './registry'
 import { createRuntimeScheduler, type RuntimeScheduler } from './scheduler'
 import { ComponentStateCollector } from './state'
 import { createRuntimeTimeline, type RuntimeTimelineController } from './timeline'
@@ -108,11 +108,27 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
   let attachedClients = 0
   const staleTreeAppIds = new Set<AppId>()
 
+  const visitUpdatedNode = (node: ComponentSnapshot, instance: object) =>
+    visitNode(runtime, node, instance, '')
+  const publishVisitorUpdates = (batch: ComponentTreePatchBatch) =>
+    events.dispatch({ type: 'components:treePatched', time: Date.now(), ...batch })
+
   // `dispatchRaw` is false when the raw hook event was already dispatched, as for
   // deferred adds, so subscribers see each add once and before its remove.
   function processEvent(event: RuntimeEvent, dispatchRaw = true): void {
+    let tracked: ComponentRecord | undefined
+    if (event.type === 'component:update' && collectionActive && pluginHookRunner) {
+      const id = registry.getComponentId(event.instance)
+      if (id && components.isVisible(event.appId, id)) {
+        const app = registry.getApp(event.appId)
+        if (app && runtime.hasPluginHook('visitComponentTree', app.app))
+          tracked = app.components.get(id)
+      }
+    }
+    const edits = tracked && components.previousVisitorEdits(tracked)
     const result = registry.apply(event)
-    const componentId = result && 'appId' in result ? result.id : undefined
+    const record = result && 'appId' in result ? result : undefined
+    const componentId = record?.id
     const patchBatch =
       // Keep the app and root registered, but don't walk children for a tree
       // nobody can see. The first snapshot reads the live tree on connection.
@@ -124,7 +140,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         : event.type === 'component:add' ||
             event.type === 'component:update' ||
             event.type === 'component:remove'
-          ? components.apply(event, result && 'appId' in result ? result : undefined)
+          ? components.apply(event, record, edits)
           : undefined
 
     if (dispatchRaw) events.dispatch(event)
@@ -161,15 +177,8 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
       case 'component:add':
       case 'component:update':
       case 'component:remove':
-        if (patchBatch) {
-          events.dispatch({
-            type: 'components:treePatched',
-            time: event.time,
-            appId: event.appId,
-            version: patchBatch.version,
-            patches: patchBatch.patches,
-          })
-        }
+        if (patchBatch)
+          events.dispatch({ type: 'components:treePatched', time: event.time, ...patchBatch })
         // Only a component whose state a client read can have a stale snapshot. That
         // always holds for updates, which are dispatched only for those or visible nodes.
         if (
@@ -196,6 +205,8 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
             componentId,
             reason: event.type.split(':')[1] as 'add' | 'update' | 'remove',
           })
+        if (tracked && record === tracked && !record.hidden)
+          components.scheduleUpdateVisit(record, visitUpdatedNode, publishVisitorUpdates)
         break
     }
   }

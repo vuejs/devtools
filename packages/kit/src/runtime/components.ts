@@ -18,6 +18,16 @@ const SEARCH_LIMIT = 100
 
 type TreeVisitor = (node: ComponentSnapshot, instance: InstanceRef) => Promise<void>
 
+interface VisitorEdits {
+  changes: Partial<ComponentSnapshot>
+  nativeTags: ComponentSnapshot['tags']
+}
+
+interface UpdateVisit {
+  record: ComponentRecord
+  changes?: Partial<ComponentSnapshot>
+}
+
 interface ComponentExpansion {
   parent: ComponentRecord
   children: WalkedComponentChild[]
@@ -50,6 +60,9 @@ export class ComponentTreeStore {
       isDirty: boolean
     }
   >()
+  private readonly updateVisits = new Map<AppId, Map<InstanceRef, UpdateVisit>>()
+  private readonly slowVisits = new WeakSet<InstanceRef>()
+  private pendingVisitApps?: Set<AppId>
   private appVersions = new Map<AppId, number>()
   // Published snapshots only mutate childCount in place. Queued events serialize them at flush time.
   private nodesByApp = new Map<AppId, Map<ComponentId, ComponentSnapshot>>()
@@ -78,12 +91,16 @@ export class ComponentTreeStore {
     return this.commit(app.id, patches)
   }
 
-  apply(event: RuntimeEvent, record?: ComponentRecord): ComponentTreePatchBatch | undefined {
+  apply(
+    event: RuntimeEvent,
+    record?: ComponentRecord,
+    edits?: VisitorEdits,
+  ): ComponentTreePatchBatch | undefined {
     switch (event.type) {
       case 'component:add':
       case 'component:update': {
         if (!record) return
-        const patches = this.upsert(record)
+        const patches = this.upsert(record, true, edits)
         if (event.type === 'component:update') patches.push(...this.refreshChildOrder(record))
 
         const visible = this.getVisibleNodes(event.appId)
@@ -99,6 +116,7 @@ export class ComponentTreeStore {
         )
       }
       case 'component:remove': {
+        if (record) this.updateVisits.get(event.appId)?.delete(record.instance)
         const pendingParent = event.instance ? this.removePendingChild(event.instance) : undefined
         if (pendingParent && (!record || !this.getNodes(event.appId).has(record.id))) {
           const patch = this.createChildCountPatch(event.appId, pendingParent)
@@ -251,6 +269,7 @@ export class ComponentTreeStore {
     if (!app) return { appId, version: 0, nodes: [] }
 
     this.visitorRequests.delete(app.id)
+    this.updateVisits.delete(app.id)
     return this.registry.withSnapshotChildren(() =>
       this.collectSnapshot(app, maxMessageBytes, maxInitialNodes),
     )
@@ -341,12 +360,132 @@ export class ComponentTreeStore {
     }
   }
 
+  // Capture the last plugin edits before the registry refreshes the native record.
+  // This avoids flashing undecorated fields while a slow visitor is pending.
+  previousVisitorEdits(record: ComponentRecord) {
+    const previous = this.nodesByApp.get(record.appId)?.get(record.id)
+    if (!previous) return
+    const raw = this.toSnapshot(record, false)
+    raw.childCount = previous.childCount
+    raw.updatedAt = previous.updatedAt
+    const changes = diffComponentSnapshot(raw, previous)
+    if (changes) return { changes, nativeTags: raw.tags }
+  }
+
+  scheduleUpdateVisit(
+    record: ComponentRecord,
+    visit: (node: ComponentSnapshot, instance: InstanceRef) => Promise<void>,
+    publish: (batch: ComponentTreePatchBatch) => void,
+  ) {
+    const { appId, instance } = record
+    if (this.visitorRequests.has(appId)) return
+    let visits = this.updateVisits.get(appId)
+    if (!visits) this.updateVisits.set(appId, (visits = new Map()))
+    visits.set(instance, { record })
+    if (this.slowVisits.has(instance)) return
+    if (this.pendingVisitApps) {
+      this.pendingVisitApps.add(appId)
+      return
+    }
+    // Start after the native scheduler's batch, outside its awaited tasks.
+    const apps = new Set([appId])
+    this.pendingVisitApps = apps
+    setTimeout(() => void this.visitUpdates(apps, visit, publish), 0)
+  }
+
+  private async visitUpdates(
+    apps: Set<AppId>,
+    visit: (node: ComponentSnapshot, instance: InstanceRef) => Promise<void>,
+    publish: (batch: ComponentTreePatchBatch) => void,
+  ) {
+    const checkpoint = createTreeSlice()
+    try {
+      for (const appId of apps) {
+        apps.delete(appId)
+        const visits = this.updateVisits.get(appId)
+        if (!visits) continue
+        const currentNode = (record: ComponentRecord) =>
+          this.isVisible(appId, record.id) &&
+          this.registry.getComponent(record.id, appId) === record
+            ? this.nodesByApp.get(appId)?.get(record.id)
+            : undefined
+        const completed: UpdateVisit[] = []
+        const flush = () => {
+          if (!completed.length || this.updateVisits.get(appId) !== visits) return
+          const patches: ComponentTreePatch[] = []
+          for (const work of completed) {
+            const { record, changes } = work
+            const { id, instance } = record
+            if (visits.get(instance) !== work) continue
+            visits.delete(instance)
+            const current = currentNode(record)
+            if (!current || !changes) continue
+            if ('tags' in changes && !changes.tags) changes.tags = []
+            this.getNodes(appId).set(id, { ...current, ...changes })
+            patches.push({ op: 'update', id, changes })
+          }
+          completed.length = 0
+          const batch = this.commit(appId, patches)
+          if (batch) publish(batch)
+        }
+        // Fast hooks finish in order. A hook still pending on the next turn
+        // keeps its own token but no longer holds up other instances.
+        let deadline: Promise<void> | undefined
+        for (const [instance, work] of visits) {
+          if (this.updateVisits.get(appId) !== visits) break
+          if (this.slowVisits.has(instance)) continue
+          const previous = currentNode(work.record)
+          if (!previous) {
+            visits.delete(instance)
+            continue
+          }
+          const node = copyVisitorNode(this.toSnapshot(work.record, false))
+          node.childCount = previous.childCount
+          let settled = false
+          deadline ??= new Promise<void>((resolve) => setTimeout(resolve, 0))
+          const result = visit(node, instance)
+            .then(() => {
+              // Child counts can change in place while the hook is pending.
+              node.childCount = previous.childCount
+              work.changes = diffComponentSnapshot(previous, node)
+              if (work.changes) completed.push(work)
+            })
+            .catch((error) => {
+              console.error('[vue-devtools] Component visitor failed', error)
+            })
+            .finally(() => {
+              settled = true
+              if (!work.changes && visits.get(instance) === work) visits.delete(instance)
+              if (!this.slowVisits.delete(instance)) return
+              flush()
+              const next = this.updateVisits.get(appId)?.get(instance)
+              if (next && next !== work) this.scheduleUpdateVisit(next.record, visit, publish)
+            })
+          await Promise.race([result, deadline])
+          if (!settled) this.slowVisits.add(instance)
+          const pause = checkpoint()
+          if (!settled || pause) {
+            flush()
+            deadline = undefined
+            if (pause) await pause
+          }
+        }
+        flush()
+        if (!visits.size && this.updateVisits.get(appId) === visits) this.updateVisits.delete(appId)
+      }
+    } finally {
+      this.pendingVisitApps = undefined
+    }
+  }
+
   // A pause can hide any change. A render matters only after this walk has read it.
   invalidateVisitorSnapshot(appId?: AppId, instance?: InstanceRef): void {
     if (appId === undefined) {
+      this.updateVisits.clear()
       for (const request of this.visitorRequests.values()) request.isDirty = true
       return
     }
+    if (instance) this.updateVisits.get(appId)?.delete(instance)
     const request = this.visitorRequests.get(appId)
     if (!request) return
     if (!instance) request.isDirty = true
@@ -365,6 +504,7 @@ export class ComponentTreeStore {
     const appId = app.id
     const token = { seen: new Set<InstanceRef>(), updated: new Set<InstanceRef>(), isDirty: false }
     const requests = this.visitorRequests
+    this.updateVisits.delete(appId)
     requests.set(appId, token)
     const isCurrent = () => requests.get(appId) === token
     const decorated = new WeakMap<
@@ -410,11 +550,7 @@ export class ComponentTreeStore {
             Object.assign(entry.node, diffComponentSnapshot(previous.raw, previous.visited))
           } else if (attempt < lastAttempt) {
             const raw = entry.node
-            const visited = {
-              ...raw,
-              tags: raw.tags?.map((tag) => ({ ...tag })),
-              domOrder: raw.domOrder?.slice(),
-            }
+            const visited = copyVisitorNode(raw)
             await visit(visited, instance)
             decorated.set(instance, { raw, visited })
             entry.node = visited
@@ -880,6 +1016,7 @@ export class ComponentTreeStore {
   }
 
   resetTrackingCache(): void {
+    this.updateVisits.clear()
     this.visitorRequests = new Map()
     for (const id of this.expansions.keys()) this.deleteExpansion(id)
     this.appVersions.clear()
@@ -967,12 +1104,25 @@ export class ComponentTreeStore {
   }
 
   touch(record: ComponentRecord): ComponentTreePatchBatch | undefined {
-    const patches = this.upsert(record).filter((patch) => this.isPatchVisible(record.appId, patch))
-    return this.commit(record.appId, patches)
+    // A duration measurement is not a render. Keep the published visitor fields
+    // until the component's own debounced update replaces them.
+    if (!this.includePerfMetrics) return
+    const { appId, id, lastMountMs, lastUpdateMs } = record
+    const previous = this.nodesByApp.get(appId)?.get(id)
+    if (previous && this.isVisible(appId, id)) {
+      const next = { ...previous, lastMountMs, lastUpdateMs }
+      const changes = diffComponentSnapshot(previous, next)
+      if (!changes) return
+      this.getNodes(appId).set(id, next)
+      return this.commit(appId, [{ op: 'update', id, changes }])
+    }
+    const patches = this.upsert(record).filter((patch) => this.isPatchVisible(appId, patch))
+    return this.commit(appId, patches)
   }
 
   removeApp(appId: AppId): void {
     this.visitorRequests.delete(appId)
+    this.updateVisits.delete(appId)
     this.clearPendingChildren(appId)
     for (const [id, expansion] of this.expansions) {
       if (expansion.parent.appId === appId) this.deleteExpansion(id)
@@ -1028,10 +1178,20 @@ export class ComponentTreeStore {
     return patches
   }
 
-  private upsert(record: ComponentRecord, updateParentCounts = true): ComponentTreePatch[] {
+  private upsert(
+    record: ComponentRecord,
+    updateParentCounts = true,
+    edits?: VisitorEdits,
+  ): ComponentTreePatch[] {
     if (record.hidden) return this.remove(record)
 
     const snapshot = this.toSnapshot(record)
+    if (edits) {
+      const { changes, nativeTags } = edits
+      Object.assign(snapshot, changes)
+      if ('tags' in changes && !isEqualTags(nativeTags, record.tags))
+        snapshot.tags = mergeVisitorTags(nativeTags, changes.tags, record.tags)
+    }
     const nodes = this.getNodes(record.appId)
     const previous = nodes.get(record.id)
     const touchedParents = new Set<ComponentId>()
@@ -1057,7 +1217,11 @@ export class ComponentTreeStore {
       })
     } else {
       const changes = diffComponentSnapshot(previous, snapshot)
-      if (changes) patches.push({ op: 'update', id: record.id, changes })
+      if (changes) {
+        // JSON drops undefined, so explicitly clear the panel's last tag.
+        if ('tags' in changes && !changes.tags) changes.tags = []
+        patches.push({ op: 'update', id: record.id, changes })
+      }
     }
 
     for (const parentId of updateParentCounts ? touchedParents : []) {
@@ -1252,6 +1416,14 @@ export class ComponentTreeStore {
   }
 }
 
+function copyVisitorNode(raw: ComponentSnapshot): ComponentSnapshot {
+  return {
+    ...raw,
+    tags: raw.tags?.map((tag) => ({ ...tag })),
+    domOrder: raw.domOrder?.slice(),
+  }
+}
+
 function diffComponentSnapshot(
   previous: ComponentSnapshot,
   next: ComponentSnapshot,
@@ -1294,6 +1466,25 @@ function compareIndexLists(previous: number[], next: number[]): number {
     if (previous[i] !== next[i]) return previous[i]! - next[i]!
   }
   return 0
+}
+
+// Retain only the visitor's additions and removals across a native tag change.
+function mergeVisitorTags(
+  previous: ComponentSnapshot['tags'] = [],
+  visited: ComponentSnapshot['tags'] = [],
+  current: ComponentSnapshot['tags'] = [],
+) {
+  const added = visited.slice()
+  const retained = current.slice()
+  for (const tag of previous) {
+    const index = added.findIndex((item) => isEqualTags([item], [tag]))
+    if (index >= 0) added.splice(index, 1)
+    else {
+      const removed = retained.findIndex((item) => isEqualTags([item], [tag]))
+      if (removed >= 0) retained.splice(removed, 1)
+    }
+  }
+  return retained.concat(added)
 }
 
 function isEqualTags(
