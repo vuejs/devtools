@@ -575,16 +575,13 @@ export class RuntimeRegistry {
     return depth
   }
 
-  getComponentChildCount(record: ComponentRecord): number {
-    const children = this.getInstanceChildren(record.instance)
-    const keepAlive = isKeepAlive(record.instance)
-    if (!keepAlive && children.length < 2) return children.length
-
+  getComponentChildCount(
+    record: ComponentRecord,
+    children = this.getComponentChildren(record),
+  ): number {
+    if (children.length < 2) return children.length
     const childInstances = new Set<InstanceRef>()
     for (const child of children) childInstances.add(child.instance)
-    if (keepAlive) {
-      for (const cached of getKeepAliveCachedInstances(record.instance)) childInstances.add(cached)
-    }
     return childInstances.size
   }
 
@@ -594,7 +591,10 @@ export class RuntimeRegistry {
       const all = children.slice()
       const active = new Set(children.map((child) => child.instance))
       for (const instance of getKeepAliveCachedInstances(record.instance)) {
-        if (!active.has(instance)) all.push({ instance, inactive: true })
+        if (active.has(instance) || isBeingDestroyed(instance) || isComponentHidden(instance))
+          continue
+        active.add(instance)
+        all.push({ instance, inactive: true })
       }
       return all
     }

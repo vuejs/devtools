@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp, defineComponent, h, nextTick, ref, setDevtoolsHook } from 'vue'
 import { installDevtoolsHook } from '../../../packages/kit/src/hook/install'
 import { createDevtoolsRuntime } from '../../../packages/kit/src/runtime/runtime'
@@ -30,7 +30,7 @@ function setup(app?: object) {
   return rt
 }
 
-// The real slice checks time every 64 checkpoints. Cross its 4 ms threshold once.
+// The real slice checks time every 64 checkpoints. Cross its slice threshold once.
 function forceYield(run: () => void | Promise<void>, ready = () => true) {
   vi.spyOn(performance, 'now')
     .mockReturnValueOnce(0)
@@ -238,124 +238,73 @@ it('KeepAlive retry must use the current inactive flag without replay', async ()
   expect(node.inactive).toBe(true)
 })
 
-it.each(['unmount', 'dispose'])('stop the wide VNode walk on %s', async (mode) => {
-  const { app } = createComponentTreeFixture(257, { branching: 256 })
-  const rt = setup(app)
-  const tree = app._instance.subTree
-  Object.assign(tree, { el: document.createElement('ul') })
-  let reads = 0
-  for (const item of tree.children) {
-    const instance = item.component
-    Object.defineProperty(item, 'component', {
-      get() {
-        reads++
-        return instance
-      },
-    })
-  }
-  let atPause = -1
-  const visitor = vi.fn(async () => {})
-  rt.setPluginHookRunner(visitor)
-  forceYield(() => {
-    atPause = reads
-    if (mode === 'unmount') rt.dispatch({ type: 'app:unmount', app, time: 2 })
-    else rt.dispose()
-  })
-  const result = await rt.query(query)
-  expect(atPause).toBe(64)
-  expect(result.nodes).toEqual([])
-  expect(visitor).not.toHaveBeenCalled()
-  expect(reads).toBe(atPause)
-})
-
-it.each(['unmount', 'dispose'])('stop serialization on %s', async (mode) => {
-  const { app } = createComponentTreeFixture(130, { branching: 129 })
-  const rt = setup(app)
-  let visits = 0,
-    retired = false,
-    lateJSON = 0
-  rt.setPluginHookRunner(async (_, payload) => {
-    visits++
-    const tag = {
-      label: 'test',
-      toJSON() {
-        if (retired) lateJSON++
-        return { label: 'test' }
-      },
-    }
-    ;(payload as Visit).treeNode.tags!.push(tag)
-  })
-  // 259 walk + 130 visit checkpoints. #448 falls within measurement.
-  const pause = forceYield(
-    () => {
+describe.each(['unmount', 'dispose'])('stop the snapshot on %s', (mode) => {
+  it.each(['walk', 'visit', 'measurement', 'indexing'])('during %s', async (phase) => {
+    const { app } = createComponentTreeFixture(257, { branching: 256 })
+    const rt = setup(app)
+    let retired = false,
+      reads = 0,
+      visits = 0,
+      completed = 0,
+      serialized = 0,
+      lateWork = 0
+    function retire() {
       retired = true
       if (mode === 'unmount') rt.dispatch({ type: 'app:unmount', app, time: 2 })
       else rt.dispose()
-    },
-    () => visits === 130,
-  )
-  const result = await rt.query(query)
-  expect(pause).toHaveBeenCalledOnce()
-  expect(result.nodes).toEqual([])
-  expect(lateJSON).toBe(0)
-})
-
-it.each(['unmount', 'dispose'])('stop indexing after %s without publishing', async (mode) => {
-  const { app } = createComponentTreeFixture(193, { branching: 192 })
-  const rt = setup(app)
-  let serialized = 0,
-    retired = false,
-    lateReads = 0
-  rt.setPluginHookRunner(async (_, payload) => {
-    const { treeNode } = payload as Visit
-    const tag = {
-      label: 'test',
-      toJSON() {
-        serialized++
-        return { label: 'test' }
-      },
     }
-    treeNode.tags!.push(tag)
-    const record = rt.registry.getComponent(treeNode.id, appId)!
-    const id = record.id
-    Object.defineProperty(record, 'id', {
-      get() {
-        if (retired) lateReads++
-        return id
-      },
+    const tree = app._instance.subTree
+    Object.assign(tree, { el: document.createElement('ul') })
+    for (const item of tree.children) {
+      const instance = item.component
+      Object.defineProperty(item, 'component', {
+        get() {
+          reads++
+          if (retired) lateWork++
+          return instance
+        },
+      })
+    }
+    rt.setPluginHookRunner(async (_, payload) => {
+      visits++
+      if (phase === 'visit') {
+        retire()
+        await Promise.resolve()
+        completed++
+        return
+      }
+      const { treeNode } = payload as Visit
+      const tag = {
+        label: 'test',
+        toJSON() {
+          if (retired) lateWork++
+          serialized++
+          return { label: 'test' }
+        },
+      }
+      treeNode.tags!.push(tag)
+      const record = rt.registry.getComponent(treeNode.id, appId)!
+      const id = record.id
+      Object.defineProperty(record, 'id', {
+        get() {
+          if (retired) lateWork++
+          return id
+        },
+      })
     })
-  })
-  const pause = forceYield(
-    () => {
-      retired = true
-      if (mode === 'unmount') rt.dispatch({ type: 'app:unmount', app, time: 2 })
-      else rt.dispose()
-    },
-    () => serialized === 193,
-  )
-  const result = await rt.query(query)
-  expect(pause).toHaveBeenCalledOnce()
-  expect(result.nodes).toEqual([])
-  expect(lateReads).toBe(0)
-})
-
-it.each(['unmount', 'dispose'])('no new visitor starts after %s', async (mode) => {
-  const { app } = createComponentTreeFixture(4)
-  const rt = setup(app)
-  let calls = 0,
-    completed = 0
-  rt.setPluginHookRunner(async () => {
-    calls++
-    if (mode === 'unmount') rt.dispatch({ type: 'app:unmount', app, time: 2 })
-    else rt.dispose()
-    await Promise.resolve()
-    completed++
-  })
-  const result = await rt.query(query)
-  expect({ calls, completed, nodes: result.nodes.length }).toEqual({
-    calls: 1,
-    completed: 1,
-    nodes: 0,
+    const pause = forceYield(
+      retire,
+      () =>
+        phase === 'walk' ||
+        (phase === 'measurement' && visits === 257) ||
+        (phase === 'indexing' && serialized === 257),
+    )
+    expect((await rt.query(query)).nodes).toEqual([])
+    expect(pause).toHaveBeenCalledTimes(phase === 'visit' ? 0 : 1)
+    expect(lateWork).toBe(0)
+    expect(rt.components.isVisible(appId, childId)).toBe(false)
+    if (phase === 'walk') expect({ reads, visits }).toEqual({ reads: 64, visits: 0 })
+    if (phase === 'visit') expect({ visits, completed }).toEqual({ visits: 1, completed: 1 })
   })
 })
 
@@ -379,110 +328,65 @@ it('KeepAlive excludes a hidden cached child from the expanded parent count', as
   expect(rt.components.isPendingChild(cached)).toBe(false)
 })
 
-it('a concurrent version 9 to 10 transition still fits an exact RPC budget', async () => {
-  const time = 1700000000000
-  vi.spyOn(Date, 'now').mockReturnValue(time)
-  const { app, instances } = createComponentTreeFixture(8)
-  const rt = setup(app)
-  const server = createDevtoolsRpcServer(rt)
-  const [page, panel] = createRpcChannelPair()
-  const connection = server.attach(page)
-  const client = createDevtoolsRpcClient({ channel: panel })
-  cleanup.push(() => {
-    client.dispose()
-    connection.dispose()
-    server.dispose()
-  })
-  // app:init starts at 1. Seven reads advance to 8, with stable metadata.
-  for (let i = 0; i < 6; i++) await rt.query(query)
-  const base = await rt.query(query)
-  expect(base.version).toBe(8)
-  const limit = measureRuntimeMessageBytes(base)
-  expect(limit).toBeGreaterThan(1024)
-  rt.budget.transport.maxMessageBytes = limit
-  let during = 0
-  let rootVisits = 0
-  rt.setPluginHookRunner(async (_, payload) => {
-    if ((payload as Visit).treeNode.id !== rootId) return
-    rootVisits++
-    rt.dispatch({
-      type: 'component:update',
-      appId,
-      instance: instances[1]!,
-      parent: app._instance,
-      time: time + 1,
+it.each(['visit', 'measurement'])(
+  'refits an exact RPC budget when the version grows from 9 to 10 during %s',
+  async (phase) => {
+    const time = 1700000000000
+    vi.spyOn(Date, 'now').mockReturnValue(time)
+    const measuring = phase === 'measurement'
+    const { app, instances } = measuring
+      ? createComponentTreeFixture(194, { branching: 192 })
+      : createComponentTreeFixture(8)
+    const rt = setup(app)
+    if (measuring) rt.budget.components.maxInitialDepth = 1
+    const server = createDevtoolsRpcServer(rt)
+    const [page, panel] = createRpcChannelPair()
+    const connection = server.attach(page)
+    const client = createDevtoolsRpcClient({ channel: panel })
+    cleanup.push(() => {
+      client.dispose()
+      connection.dispose()
+      server.dispose()
     })
-    await rt.scheduler.flush()
-    during = rt.components.getVersion(appId)
-  })
-  expect(measureRuntimeMessageBytes({ ...base, version: 9 })).toBe(limit)
-  expect(measureRuntimeMessageBytes({ ...base, version: 10 })).toBe(limit + 1)
-  const actual = await client.query(query)
-  expect(rootVisits).toBe(1)
-  expect(during).toBe(9)
-  expect(actual.version).toBe(10)
-  expect(actual.truncated).toBe(true)
-  expect(measureRuntimeMessageBytes(actual)).toBeLessThanOrEqual(limit)
-})
 
-it('bounds retries under repeated updates and invokes each visitor once', async () => {
-  const { app } = createComponentTreeFixture(6)
-  const rt = setup(app)
-  const reads = vi.spyOn(rt.registry, 'ensureComponent')
-  const visited = new Set<object>()
-  rt.setPluginHookRunner(async (_, payload) => {
-    const { componentInstance } = payload as Visit
-    expect(visited.has(componentInstance)).toBe(false)
-    visited.add(componentInstance)
-    if (visited.size <= 2)
+    for (let i = 0; i < 6; i++) await rt.query(query)
+    const base = await rt.query(query)
+    expect(base.version).toBe(8)
+    const limit = measureRuntimeMessageBytes(base)
+    expect(limit).toBeGreaterThan(1024)
+    expect(measureRuntimeMessageBytes({ ...base, version: 9 })).toBe(limit)
+    expect(measureRuntimeMessageBytes({ ...base, version: 10 })).toBe(limit + 1)
+    rt.budget.transport.maxMessageBytes = limit
+    // A paged descendant is visible to the panel but outside the new walk.
+    if (measuring)
+      await rt.query({ type: 'components:treeChildren', appId, payload: { componentId: childId } })
+    const reads = vi.spyOn(rt.registry, 'ensureComponent')
+    const update = async () => {
       rt.dispatch({
         type: 'component:update',
         appId,
-        instance: app._instance,
-        time: visited.size + 1,
-      })
-  })
-  const result = await rt.query(query)
-  expect(reads.mock.calls.filter(([, instance]) => instance === app._instance)).toHaveLength(3)
-  expect(visited.size).toBe(6)
-  expect(result.nodes).toHaveLength(6)
-  expect(rt.components.isVisible(appId, childId)).toBe(true)
-})
-
-it('refits a wider version during measurement without restarting for an unread descendant', async () => {
-  const time = 1700000000000
-  vi.spyOn(Date, 'now').mockReturnValue(time)
-  const { app, instances } = createComponentTreeFixture(194, { branching: 192 })
-  const rt = setup(app)
-  rt.budget.components.maxInitialDepth = 1
-  for (let i = 0; i < 6; i++) await rt.query(query)
-  const base = await rt.query(query)
-  expect(base.version).toBe(8)
-  const limit = measureRuntimeMessageBytes(base)
-  rt.budget.transport.maxMessageBytes = limit
-  await rt.query({ type: 'components:treeChildren', appId, payload: { componentId: childId } })
-  const reads = vi.spyOn(rt.registry, 'ensureComponent')
-  const visitor = vi.fn(async () => {})
-  rt.setPluginHookRunner(visitor)
-  const pause = forceYield(
-    async () => {
-      rt.dispatch({
-        type: 'component:update',
-        appId,
-        instance: instances[193]!,
-        parent: instances[1],
+        instance: instances[measuring ? 193 : 1]!,
+        parent: measuring ? instances[1] : app._instance,
         time: time + 1,
       })
       await rt.scheduler.flush()
-    },
-    () => visitor.mock.calls.length === 193,
-  )
-  const result = await rt.query(query)
-  expect(pause).toHaveBeenCalledOnce()
-  expect(reads.mock.calls.filter(([, instance]) => instance === app._instance)).toHaveLength(1)
-  expect(visitor).toHaveBeenCalledTimes(193)
-  expect(result.version).toBe(10)
-  expect(result.nodes).toHaveLength(1)
-  expect(result.truncated).toBe(true)
-  expect(measureRuntimeMessageBytes(result)).toBeLessThanOrEqual(limit)
-})
+      expect(rt.components.getVersion(appId)).toBe(9)
+    }
+    const visited = new Set<object>()
+    rt.setPluginHookRunner(async (_, payload) => {
+      const { componentInstance } = payload as Visit
+      expect(visited.has(componentInstance)).toBe(false)
+      visited.add(componentInstance)
+      if (!measuring && componentInstance === app._instance) await update()
+    })
+    const pause = measuring ? forceYield(update, () => visited.size === 193) : undefined
+    const result = await client.query(query)
+    if (pause) expect(pause).toHaveBeenCalledOnce()
+    expect(reads.mock.calls.filter(([, instance]) => instance === app._instance)).toHaveLength(1)
+    expect(visited.size).toBe(measuring ? 193 : 8)
+    expect(result.version).toBe(10)
+    expect(result.truncated).toBe(true)
+    expect(result.nodes).toHaveLength(1)
+    expect(measureRuntimeMessageBytes(result)).toBeLessThanOrEqual(limit)
+  },
+)

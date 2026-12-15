@@ -92,15 +92,14 @@ export async function readVisitorTree(
         if (invalidated()) break
         // Hidden or destroyed KeepAlive entries must not inflate the visible count.
         node.childCount = siblings.length
-        if (siblings.length !== children.length)
-          entry.children = siblings.map(({ record }) => ({ instance: record.instance }))
+        if (siblings.length !== children.length) {
+          const included = new Set(siblings.map(({ record }) => record.instance))
+          entry.children = children.filter(({ instance }) => included.delete(instance))
+        }
         siblings.sort((a, b) => compare(a.node, b.node))
         for (let i = siblings.length - 1; i >= 0; i--) stack.push(siblings[i]!)
       } else {
-        node.childCount =
-          children.length < 2
-            ? children.length
-            : new Set(children.map((child) => child.instance)).size
+        node.childCount = registry.getComponentChildCount(record, children)
       }
       const pause = checkpoint?.()
       if (pause) {
@@ -186,7 +185,7 @@ export function createTreeSlice() {
   let started = frame
   let count = 0
   return function checkpoint(): Promise<void> | undefined {
-    if (++count % 64 || performance.now() - started < 4) return
+    if (++count % 64 || performance.now() - started < 2) return
     return resume()
   }
 
