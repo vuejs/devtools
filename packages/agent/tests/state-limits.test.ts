@@ -1,5 +1,5 @@
 import type { ComponentStateSnapshotMessage } from '../../kit/src/protocol'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { createDevtoolsRuntime } from '../../kit/src/runtime/runtime'
 import { measureRuntimeMessageBytes } from '../../kit/src/rpc/event-buffer'
 import { createComponentTreeFixture } from '../../../tests/fixtures/runtime'
@@ -75,7 +75,7 @@ it.each(['array', 'object'] as const)(
 it('applies agent limits to plugin-added component state', async () => {
   const fixture = createComponentTreeFixture(1)
   const runtime = createDevtoolsRuntime()
-  const hook = vi.spyOn(runtime, 'callPluginHook').mockImplementation(async (name, payload) => {
+  runtime.setPluginHookRunner(async (name, payload) => {
     if (name !== 'inspectComponent') return
     const data = payload as { instanceData: { state: unknown[] } }
     for (let i = 0; i < 501; i++)
@@ -110,7 +110,6 @@ it('applies agent limits to plugin-added component state', async () => {
       expect(entry.value.preview).toHaveLength(30)
     }
   } finally {
-    hook.mockRestore()
     runtime.dispose()
   }
 })
