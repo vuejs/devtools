@@ -333,24 +333,31 @@ export function setComponentPageActive(active: boolean) {
 
 // Search the live tree, then load the missing paths through the normal paged
 // loader so clearing the filter never leaves a partially populated branch.
-export function useComponentTreeSearch(filter: Ref<string>) {
+export function useComponentTreeSearch(filter: Ref<string>, favorites?: Ref<ReadonlySet<string>>) {
   watch(
     [filter, componentTreeSnapshotCount, selectedAppId, connected],
     ([text, count, appId, isConnected], [previousText, previousCount], onCleanup) => {
       if (!componentTreeTruncated.value || !appId || !isConnected) return
       // App and connection changes cancel stale work until the next snapshot commits.
       if (count === previousCount && text === previousText) return
-      const term = parseComponentFilter(text).positive.find(
-        ({ field }) => field === 'all' || field === 'file',
-      )
-      if (!term) return
+      const { positive, negative } = parseComponentFilter(text)
+      const terms = [...positive, ...negative.map((term) => ({ ...term, negative: true }))]
+      if (!terms.length) return
       let stale = false
       const timer = setTimeout(async () => {
         const result = await getRpcClient()
           ?.query({
             type: 'components:search',
             appId,
-            payload: { filter: term.value, includeAncestors: true },
+            payload: {
+              filter: positive[0]?.value ?? '',
+              includeAncestors: true,
+              terms,
+              favoriteKeys:
+                favorites && terms.some((term) => term.field === 'favorite')
+                  ? [...favorites.value]
+                  : undefined,
+            },
           })
           .catch(() => undefined)
         if (stale || !result || result.appId !== appId) return

@@ -1,3 +1,9 @@
+/** @internal Shared by the bundled panel and its runtime filter, not a plugin API. */
+export {
+  getComponentPreferenceKey,
+  matchesComponentFilter,
+  type ComponentFilterTerm,
+} from './protocol/component-filter'
 export {
   createMessagePortDevtoolsRpcChannel,
   type DevtoolsRpcChannel,

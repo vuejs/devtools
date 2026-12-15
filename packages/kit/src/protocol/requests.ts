@@ -1,3 +1,4 @@
+import type { ComponentFilterTerm } from './component-filter'
 import type { StatePageOptions } from './messages'
 import type {
   CustomInspectorOptions,
@@ -54,7 +55,13 @@ export interface RuntimeQueryMap {
     result: ComponentTreeSnapshotMessage
   }
   'components:search': {
-    payload: { filter: string; includeAncestors?: boolean }
+    payload: {
+      filter: string
+      includeAncestors?: boolean
+      /** Parsed panel filters. A plain filter keeps the agent's name/file search. */
+      terms?: (ComponentFilterTerm & { negative?: boolean })[]
+      favoriteKeys?: string[]
+    }
     result: ComponentTreeSnapshotMessage
   }
   'components:treeChildren': {

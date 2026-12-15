@@ -57,11 +57,11 @@ const container = ref<HTMLElement>()
 const horizontal = ref(false)
 const isTreeMounted = ref(false)
 const filterComponentName = ref('')
-const noMatchingText = useComponentTreeSearch(filterComponentName)
 const filterStateName = ref('')
 const componentRenderCode = ref('')
 const componentRenderCodeVisible = ref(false)
 const favoriteComponentKeys = ref<Set<string>>(new Set())
+const noMatchingText = useComponentTreeSearch(filterComponentName, favoriteComponentKeys)
 
 let observer: ResizeObserver | undefined
 let restoredSelectionScope = ''

@@ -1,3 +1,4 @@
+import { matchesComponentFilter, type ComponentFilterTerm } from '../../protocol/component-filter'
 import type { ValueHandleRegistry } from '../../codec'
 import type { ComponentStateSnapshotMessage, ComponentTreeSnapshotMessage } from '../../protocol'
 import {
@@ -19,11 +20,13 @@ import { createLegacyStateSetter } from '../state/legacy-edit'
 import type { createComponentUpdateHighlight } from '../update-highlight'
 import {
   editableError,
+  isRecord,
   readBoolean,
   readNumber,
   readString,
   readStringArray,
   readStatePageOptions,
+  readUnknownProperty,
 } from './shared'
 
 export function registerComponentHandlers(
@@ -34,11 +37,17 @@ export function registerComponentHandlers(
   runtime.registerQuery('components:treeChildren', (query) => {
     const componentId = readString(query.payload, 'componentId')
     if (!query.appId || !componentId) throw new Error('Invalid component expansion')
+    // Pages contain non-matching siblings whose tags are needed for local exclusions.
+    const app = runtime.registry.getApp(query.appId)
+    const withVisitor = app && runtime.hasPluginHook('visitComponentTree', app.app)
     return runtime.components.readChildrenPage(
       query.appId,
       componentId,
       readString(query.payload, 'cursor'),
       runtime.budget.transport.maxMessageBytes,
+      withVisitor
+        ? { visit: (node, instance) => visitNode(runtime, node, instance, '') }
+        : undefined,
     )
   })
 
@@ -87,12 +96,25 @@ export function registerComponentHandlers(
 
   runtime.registerQuery<ComponentTreeSnapshotMessage>('components:search', async (query) => {
     const filter = readString(query.payload, 'filter') ?? ''
-    const snapshot = runtime.components.search(
-      query.appId,
-      filter,
-      undefined,
-      readBoolean(query.payload, 'includeAncestors') === true,
-    )
+    const includeAncestors = readBoolean(query.payload, 'includeAncestors') === true
+    const terms = readUnknownProperty(query.payload, 'terms')
+    if (Array.isArray(terms) && terms.length && terms.every(isFilterTerm)) {
+      const favorites = new Set(readStringArray(query.payload, 'favoriteKeys'))
+      const filters = terms.map((term) => ({ ...term, value: term.value.toLowerCase() }))
+      const matches = (node: ComponentSnapshot) =>
+        filters.every((term) => matchesComponentFilter(node, term, favorites) !== !!term.negative)
+      const app = query.appId
+        ? runtime.registry.getApp(query.appId)
+        : runtime.registry.listApps()[0]
+      if (app && runtime.hasPluginHook('visitComponentTree', app.app))
+        return runtime.components.searchWithVisitor(app, {
+          matches,
+          includeAncestors,
+          visit: (node, instance) => visitNode(runtime, node, instance, ''),
+        })
+      return runtime.components.search(query.appId, matches, undefined, includeAncestors)
+    }
+    const snapshot = runtime.components.search(query.appId, filter, undefined, includeAncestors)
     if (runtime.hasPluginHook('visitComponentTree'))
       await applyVisitComponentTreeHooks(runtime, snapshot.nodes, filter)
     return snapshot
@@ -518,6 +540,18 @@ export function registerComponentHandlers(
       ? { status: 1 }
       : { status: 0, error: 'Custom action is not available' }
   })
+}
+
+function isFilterTerm(value: unknown): value is ComponentFilterTerm & { negative?: boolean } {
+  return (
+    isRecord(value) &&
+    typeof value.value === 'string' &&
+    (value.field === 'all' ||
+      value.field === 'file' ||
+      value.field === 'tag' ||
+      value.field === 'favorite') &&
+    (value.negative === undefined || typeof value.negative === 'boolean')
+  )
 }
 
 async function applyVisitComponentTreeHooks(
