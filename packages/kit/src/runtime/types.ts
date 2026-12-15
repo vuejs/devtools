@@ -91,6 +91,11 @@ export type RuntimeDomainEvent =
       reason: 'add' | 'update' | 'remove'
     }
   | {
+      type: 'components:treeInvalidated'
+      time: number
+      appId: AppId
+    }
+  | {
       type: 'components:treePatched'
       time: number
       appId: AppId
