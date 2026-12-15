@@ -84,6 +84,19 @@ export interface WalkedComponentChild {
 export class ComponentDomOrderCache {
   private parents = new WeakMap<Element, { indices: Map<Node, number>; validPrefix: number }>()
   private observer?: MutationObserver
+  private vaporRoots?: WeakMap<InstanceRef, Set<Element>>
+
+  // A Vapor v-for can expose every row as a root of the same parent. Resolve
+  // those roots once per synchronous walk, never across pages or hook calls.
+  getVaporRoots(parent: InstanceRef): Set<Element> {
+    const roots = (this.vaporRoots ??= new WeakMap())
+    let elements = roots.get(parent)
+    if (!elements) {
+      elements = new Set(getRootNodesFromInstance(parent).map(toElement).filter(isElement))
+      roots.set(parent, elements)
+    }
+    return elements
+  }
 
   constructor(observe = false) {
     if (observe && typeof MutationObserver !== 'undefined') {
@@ -105,11 +118,13 @@ export class ComponentDomOrderCache {
   }
 
   preparePage(): void {
+    this.vaporRoots = undefined
     if (this.observer) this.invalidate(this.observer.takeRecords())
     else this.parents = new WeakMap()
   }
 
   dispose(): void {
+    this.vaporRoots = undefined
     this.observer?.disconnect()
     this.parents = new WeakMap()
   }
@@ -752,9 +767,14 @@ function readComponentDomOrder(
   if (!firstElement?.parentElement) return [-1]
 
   const parentInstance = readObjectProperty(instance, 'parent')
-  const parentRootElements = parentInstance
-    ? getRootNodesFromInstance(parentInstance).map(toElement).filter(isElement)
-    : []
+  const roots =
+    cache && parentInstance && isVaporInstance(parentInstance)
+      ? cache.getVaporRoots(parentInstance)
+      : undefined
+  const parentRootElements =
+    parentInstance && !roots
+      ? getRootNodesFromInstance(parentInstance).map(toElement).filter(isElement)
+      : []
   const indexList: number[] = []
   let element: Element | null = firstElement
 
@@ -770,8 +790,9 @@ function readComponentDomOrder(
     element = parentElement
   } while (
     element?.parentElement &&
-    parentRootElements.length > 0 &&
-    !parentRootElements.includes(element)
+    (roots
+      ? roots.size > 0 && !roots.has(element)
+      : parentRootElements.length > 0 && !parentRootElements.includes(element))
   )
 
   return indexList.reverse()
