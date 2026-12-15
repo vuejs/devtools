@@ -21,9 +21,6 @@ hero:
     alt: Vue DevTools
 
 features:
-  - icon: ⚡️
-    title: Developer experience
-    details: Enhance your Vue development journey with an amazing experience!
   - icon: 🎛
     title: Multiple ways to use DevTools
     details: Choose the Vite plugin or browser extension to fit your workflow.
