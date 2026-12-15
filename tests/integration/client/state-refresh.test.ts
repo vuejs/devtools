@@ -134,6 +134,13 @@ describe('client state refresh and component patches', () => {
         )
       expect(flags()).toEqual([true, false, false, false])
       if (retry === 'reopen') {
+        // Discarding a page read alone must not reset the graph failure for this component.
+        module.setComponentPageActive(false)
+        expect(graphError.value).toBe(message)
+        module.setComponentPageActive(true)
+        await flushPromises()
+        expect(flags().at(-1)).toBe(false)
+        expect(graphError.value).toBe(message)
         graphPageOpen.value = false
         await flushPromises()
         graphPageOpen.value = true
