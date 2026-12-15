@@ -248,6 +248,8 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
       }
 
       if (event.type === 'component:update') {
+        // Collapsed nodes and debounced updates may never emit a tree patch.
+        components.invalidateVisitorSnapshot(event.appId, event.instance)
         const componentId = registry.getComponentId(event.instance)
         // Collapsed subtrees are read from live Vue instances when expanded.
         // Do not materialize their metadata or queue work for every render.
@@ -325,6 +327,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
       timeline?.removePage(clientId)
     },
     setCollectionActive(active, clientCount = attachedClients) {
+      if (collectionActive !== active) components.invalidateVisitorSnapshot()
       collectionActive = active
       attachedClients = clientCount
       if (!active && clientCount === 0) {

@@ -1,3 +1,10 @@
+import {
+  createTreeSlice,
+  readVisitorTree,
+  fitVisitorTree,
+  type VisitorNode,
+  type Checkpoint,
+} from './visitor-tree'
 import { measureRuntimeMessageBytes } from '../rpc/event-buffer'
 import type { ComponentTreePatch, ComponentTreePageMessage } from '../protocol'
 import type { AppId, ComponentId, InstanceRef, RuntimeEvent } from './types'
@@ -31,6 +38,14 @@ export interface ComponentTreePatchBatch {
 
 export class ComponentTreeStore {
   includePerfMetrics = false
+  private visitorRequests = new Map<
+    AppId,
+    {
+      seen: Set<InstanceRef>
+      updated: Set<InstanceRef>
+      isDirty: boolean
+    }
+  >()
   private appVersions = new Map<AppId, number>()
   // Published snapshots only mutate childCount in place. Queued events serialize them at flush time.
   private nodesByApp = new Map<AppId, Map<ComponentId, ComponentSnapshot>>()
@@ -153,6 +168,7 @@ export class ComponentTreeStore {
     const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
     if (!app) return { appId, version: 0, nodes: [] }
 
+    this.visitorRequests.delete(app.id)
     return this.registry.withSnapshotChildren(() =>
       this.collectSnapshot(app, maxMessageBytes, maxInitialNodes),
     )
@@ -243,7 +259,289 @@ export class ComponentTreeStore {
     }
   }
 
-  fitSnapshot(snapshot: ComponentTreeSnapshot, maxMessageBytes: number): ComponentTreeSnapshot {
+  // A pause can hide any change. A render matters only after this walk has read it.
+  invalidateVisitorSnapshot(appId?: AppId, instance?: InstanceRef): void {
+    if (appId === undefined) {
+      for (const request of this.visitorRequests.values()) request.isDirty = true
+      return
+    }
+    const request = this.visitorRequests.get(appId)
+    if (!request) return
+    if (!instance) request.isDirty = true
+    else if (request.seen.has(instance)) request.updated.add(instance)
+  }
+
+  // Snapshot visitors can be asynchronous and may cause Vue to replace a
+  // branch themselves. Reconcile against live membership, retaining exactly
+  // one plugin result per instance for this request (never across queries).
+  async visitorSnapshot(
+    app: AppRecord,
+    maxBytes: number,
+    visit: (node: ComponentSnapshot, instance: InstanceRef) => Promise<void>,
+    watch: (invalidate: () => void) => () => void,
+  ): Promise<ComponentTreeSnapshot> {
+    const appId = app.id
+    const token = { seen: new Set<InstanceRef>(), updated: new Set<InstanceRef>(), isDirty: false }
+    const requests = this.visitorRequests
+    requests.set(appId, token)
+    const isCurrent = () => requests.get(appId) === token
+    const decorated = new WeakMap<
+      InstanceRef,
+      { raw: ComponentSnapshot; visited: ComponentSnapshot }
+    >()
+    const slice = createTreeSlice()
+    const stop = watch(() => {
+      token.isDirty = true
+    })
+    const retired = () => this.registry.getApp(appId) !== app || requests !== this.visitorRequests
+    const empty = { appId, version: 0, nodes: [] }
+    const lastAttempt = 4
+    try {
+      attempts: for (let attempt = 0; attempt <= lastAttempt && !retired(); attempt++) {
+        token.isDirty = false
+        token.seen.clear()
+        token.updated.clear()
+        // Stop yielding after two interruptions. The last walk reuses completed
+        // visits but starts no more async hooks: each one could mount another row.
+        const isFallback = attempt >= 2
+        const invalidated = () => retired() || token.isDirty
+        const checkpoint = isFallback ? () => undefined : slice
+        const entries = await readVisitorTree(
+          this.registry,
+          app,
+          this.budget.maxInitialDepth,
+          (record) => this.toSnapshot(record, false),
+          compareComponentOrder,
+          token.seen,
+          isCurrent,
+          invalidated,
+          isFallback ? undefined : slice,
+        )
+        if (invalidated()) continue
+        const visitedNodes: ComponentSnapshot[] = []
+        for (const entry of entries) {
+          if (invalidated()) break
+          const instance = entry.record.instance
+          const previous = decorated.get(instance)
+          if (previous) {
+            // Reapply only plugin edits to the newly read native fields.
+            Object.assign(entry.node, diffComponentSnapshot(previous.raw, previous.visited))
+          } else if (attempt < lastAttempt) {
+            const raw = entry.node
+            const visited = {
+              ...raw,
+              tags: raw.tags?.map((tag) => ({ ...tag })),
+              domOrder: raw.domOrder?.slice(),
+            }
+            await visit(visited, instance)
+            decorated.set(instance, { raw, visited })
+            entry.node = visited
+            if (invalidated()) break
+          }
+          visitedNodes.push(entry.node)
+          const pause = checkpoint()
+          if (pause) await pause
+        }
+        if (invalidated()) continue
+        // Allow one refit for a late edit or a wider version. Repeated
+        // changes must also consume the retry budget.
+        for (let fit = 0; ; fit++) {
+          const snapshot: ComponentTreeSnapshot = {
+            appId,
+            version: this.getVersion(appId) + 1,
+            nodes: visitedNodes,
+          }
+          const maxDepth = await this.fitSnapshot(snapshot, maxBytes, {
+            entries,
+            checkpoint,
+            invalidated,
+          })
+          if (invalidated()) continue attempts
+          if (!isCurrent()) return snapshot
+
+          const nodes = new Map<ComponentId, ComponentSnapshot>()
+          const children = new Map<ComponentId | undefined, Set<ComponentId>>()
+          const expanded = new Set<ComponentId>()
+          const visible = new Set<ComponentId>()
+          const pending = new Map<ComponentId, Set<InstanceRef>>()
+          const previousVisible = this.getVisibleNodes(appId)
+          const previousExpanded = this.getExpandedNodes(appId)
+          const previousChildren = this.getChildren(appId)
+          const deeper: ComponentId[] = []
+          function indexNode(
+            id: ComponentId,
+            parentId: ComponentId | undefined,
+            node: ComponentSnapshot,
+          ) {
+            nodes.set(id, node)
+            visible.add(id)
+            let siblings = children.get(parentId)
+            if (!siblings) children.set(parentId, (siblings = new Set()))
+            siblings.add(id)
+          }
+          indexing: for (const { node, depth, children: branch, record } of entries) {
+            // Limit the response without removing nodes tracked by other panels.
+            const id = record.id
+            if (depth > maxDepth && !previousVisible.has(id)) continue
+            indexNode(id, record.parentId, node)
+            if (depth < maxDepth || previousExpanded.has(id)) expanded.add(id)
+            if (depth === this.budget.maxInitialDepth && previousChildren.has(id)) {
+              for (const child of branch) {
+                const childId = this.registry.getComponentId(child.instance)
+                if (childId && previousVisible.has(childId)) deeper.push(childId)
+              }
+            }
+            if (
+              depth >= maxDepth &&
+              branch.length &&
+              ((snapshot.truncated && depth === maxDepth) || this.pendingChildren.has(id))
+            ) {
+              const instances = new Set<InstanceRef>()
+              for (const child of branch) {
+                instances.add(child.instance)
+                const pause = checkpoint()
+                if (pause) {
+                  await pause
+                  if (invalidated() || !isCurrent()) break indexing
+                }
+              }
+              pending.set(id, instances)
+            }
+            const pause = checkpoint()
+            if (pause) {
+              await pause
+              if (invalidated() || !isCurrent()) break
+            }
+          }
+          if (invalidated()) continue attempts
+          if (!isCurrent()) return snapshot
+          // Pages may extend beyond the configured walk depth. Retain only
+          // branches whose first child is still attached to the live frontier.
+          for (const id of deeper) {
+            const node = this.getNodes(appId).get(id)
+            if (!node || !app.components.has(id) || visible.has(id)) continue
+            indexNode(id, node.parentId, node)
+            if (previousExpanded.has(id)) expanded.add(id)
+            const page = this.pendingChildren.get(id)
+            if (page) pending.set(id, page.instances)
+            for (const child of previousChildren.get(id) ?? [])
+              if (previousVisible.has(child)) deeper.push(child)
+          }
+
+          // An ordinary render need not restart the walk. Check the live child
+          // sequence as a keyed reorder can report only an update on its parent.
+          const updated = token.updated.size > 0
+          if (updated) {
+            for (const { record, node, children: branch } of entries) {
+              if (!token.updated.delete(record.instance)) continue
+              let live = this.registry.getComponentChildren(record)
+              // The walk publishes the first occurrence of each child instance.
+              if (live.length > branch.length) {
+                const unique = new Set(live.map(({ instance }) => instance))
+                live = live.filter(({ instance }) => unique.delete(instance))
+              }
+              if (
+                live.length !== branch.length ||
+                live.some(
+                  (child, i) =>
+                    child.instance !== branch[i]!.instance ||
+                    child.inactive !== branch[i]!.inactive ||
+                    child.renderKey !== branch[i]!.renderKey,
+                )
+              )
+                continue attempts
+              const parent = record.parentId
+                ? app.components.get(record.parentId)?.instance
+                : undefined
+              const fresh = this.registry.ensureComponent(
+                appId,
+                record.instance,
+                parent,
+                Date.now(),
+              )
+              if (!fresh || fresh.hidden) continue attempts
+              const previous = decorated.get(record.instance)
+              const native = this.toSnapshot(fresh, false)
+              native.childCount = node.childCount
+              // The last walk may include new, undecorated instances.
+              if (previous) {
+                if (node === previous.visited) previous.visited = { ...node }
+                Object.assign(native, diffComponentSnapshot(previous.raw, previous.visited))
+              }
+              Object.assign(node, native)
+              if (!token.updated.size) break
+            }
+          }
+          const measuredVersion = snapshot.version
+          snapshot.version = this.getVersion(appId) + 1
+          if (
+            (updated || String(snapshot.version).length > String(measuredVersion).length) &&
+            snapshot.nodes.length > 1 &&
+            measureRuntimeMessageBytes(snapshot) > maxBytes
+          ) {
+            if (fit > 0) continue attempts
+            continue
+          }
+          if (invalidated()) continue attempts
+          if (!isCurrent()) return snapshot
+
+          // Replace pending sets together: a newly complete level must not
+          // double count children from an earlier, partial page.
+          this.clearPendingChildren(appId)
+          for (const [id, instances] of pending) {
+            const known = children.get(id)
+            // The truncated view can omit a child another panel already knows.
+            // Keep the reverse lookup, but count its ID only once.
+            for (const instance of instances) {
+              this.pendingParents.set(instance, id)
+              if (known?.has(this.registry.getComponentId(instance)!)) instances.delete(instance)
+            }
+            if (instances.size) this.pendingChildren.set(id, { appId, instances })
+          }
+          this.nodesByApp.set(appId, nodes)
+          this.childrenByApp.set(appId, children)
+          this.visibleNodesByApp.set(appId, visible)
+          this.expandedNodesByApp.set(appId, expanded)
+          this.appVersions.set(appId, snapshot.version)
+          return snapshot
+        }
+      }
+      // Even the last async read and fit have microtask boundaries. If they
+      // were invalidated, finish with one atomic native read while still current.
+      if (retired() || !isCurrent()) return empty
+      const snapshot = this.snapshot(appId)
+      for (const node of snapshot.nodes) {
+        const record = app.components.get(node.id)
+        const previous = record && decorated.get(record.instance)
+        if (previous) Object.assign(node, diffComponentSnapshot(previous.raw, previous.visited))
+      }
+      return this.fitSnapshot(snapshot, maxBytes)
+    } finally {
+      stop()
+      if (isCurrent()) requests.delete(appId)
+    }
+  }
+
+  fitSnapshot(snapshot: ComponentTreeSnapshot, maxMessageBytes: number): ComponentTreeSnapshot
+  fitSnapshot(
+    snapshot: ComponentTreeSnapshot,
+    maxMessageBytes: number,
+    draft: { entries: VisitorNode[]; checkpoint: Checkpoint; invalidated: () => boolean },
+  ): Promise<number>
+  fitSnapshot(
+    snapshot: ComponentTreeSnapshot,
+    maxMessageBytes: number,
+    draft?: { entries: VisitorNode[]; checkpoint: Checkpoint; invalidated: () => boolean },
+  ): ComponentTreeSnapshot | Promise<number> {
+    if (draft)
+      return fitVisitorTree(
+        snapshot,
+        draft.entries,
+        this.budget.maxInitialDepth,
+        maxMessageBytes,
+        draft.checkpoint,
+        draft.invalidated,
+      )
     if (!snapshot.appId || measureRuntimeMessageBytes(snapshot) <= maxMessageBytes) return snapshot
     const appId = snapshot.appId
     snapshot.truncated = true
@@ -306,6 +604,7 @@ export class ComponentTreeStore {
     const record = this.registry.getComponent(componentId, appId)
     if (!record || this.registry.getComponentDepth(record) >= this.budget.maxExpandedDepth) return
 
+    this.visitorRequests.delete(appId)
     const visible = this.getVisibleNodes(appId)
     const expanded = this.getExpandedNodes(appId)
     expanded.add(componentId)
@@ -377,6 +676,7 @@ export class ComponentTreeStore {
       this.deleteExpansion(id!)
       return { nodes: [] }
     }
+    this.visitorRequests.delete(appId)
     this.getExpandedNodes(appId).add(componentId)
     expansion.touchedAt = now
     const nodes: ComponentSnapshot[] = []
@@ -424,6 +724,7 @@ export class ComponentTreeStore {
   }
 
   resetTrackingCache(): void {
+    this.visitorRequests = new Map()
     for (const id of this.expansions.keys()) this.deleteExpansion(id)
     this.appVersions.clear()
     this.nodesByApp.clear()
@@ -447,7 +748,9 @@ export class ComponentTreeStore {
   }
 
   revealPath(appId: AppId, componentId: ComponentId): ComponentSnapshot[] {
-    return this.componentPath(appId, componentId).map((entry) => {
+    const path = this.componentPath(appId, componentId)
+    if (path.length) this.visitorRequests.delete(appId)
+    return path.map((entry) => {
       this.upsert(entry, false)
       const children = this.registry.getComponentChildren(entry)
       this.pendingChildren.set(entry.id, this.collectPendingChildren(appId, entry.id, children))
@@ -513,6 +816,7 @@ export class ComponentTreeStore {
   }
 
   removeApp(appId: AppId): void {
+    this.visitorRequests.delete(appId)
     this.clearPendingChildren(appId)
     for (const [id, expansion] of this.expansions) {
       if (expansion.parent.appId === appId) this.deleteExpansion(id)

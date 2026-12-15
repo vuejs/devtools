@@ -64,6 +64,7 @@ export type { AppSnapshot, ComponentTreeNodeTag } from '../protocol/messages'
 export type ComponentSnapshot = ComponentTreeNodeSnapshot
 
 interface ComponentRecordOverrides {
+  isDetached?: boolean
   // Vapor `v-for` keys live on the enclosing `ForBlock`, not on the instance.
   renderKey?: unknown
   inactive?: boolean
@@ -134,16 +135,13 @@ export class ComponentDomOrderCache {
     let cached = this.parents.get(parent)
     if (!cached) {
       const indices = new Map<Node, number>()
-      const children = parent.childNodes
-      for (let index = 0; index < children.length; index++) {
-        indices.set(children[index]!, index)
-      }
-      cached = { indices, validPrefix: children.length }
+      // A wide, observed walk can fill this index incrementally as it advances.
+      cached = { indices, validPrefix: 0 }
       this.parents.set(parent, cached)
       this.observer?.observe(parent, { childList: true })
     }
     const index = cached.indices.get(node)
-    if (!this.observer) return index ?? -1
+    if (!this.observer && index !== undefined) return index
     if (index !== undefined && index < cached.validPrefix) {
       if (parent.childNodes[index] === node) return index
       cached.validPrefix = index
@@ -285,9 +283,11 @@ export class RuntimeRegistry {
     const id =
       this.getComponentId(instance) ??
       createComponentId(appId, forcedUid ?? readUid(instance) ?? app.components.size)
-    this.componentIds.set(instance, id)
+    if (!overrides.isDetached) this.componentIds.set(instance, id)
 
     const existing = app.components.get(id)
+    // A superseded walk may finish for its caller but must not rewind live records.
+    if (overrides.isDetached && existing) return existing
     if (existing) {
       existing.parentId = parentId
       existing.name = readComponentName(instance)
@@ -327,7 +327,7 @@ export class RuntimeRegistry {
       updatedAt: time,
     }
 
-    app.components.set(id, record)
+    if (!overrides.isDetached) app.components.set(id, record)
     return record
   }
 
@@ -575,16 +575,13 @@ export class RuntimeRegistry {
     return depth
   }
 
-  getComponentChildCount(record: ComponentRecord): number {
-    const children = this.getInstanceChildren(record.instance)
-    const keepAlive = isKeepAlive(record.instance)
-    if (!keepAlive && children.length < 2) return children.length
-
+  getComponentChildCount(
+    record: ComponentRecord,
+    children = this.getComponentChildren(record),
+  ): number {
+    if (children.length < 2) return children.length
     const childInstances = new Set<InstanceRef>()
     for (const child of children) childInstances.add(child.instance)
-    if (keepAlive) {
-      for (const cached of getKeepAliveCachedInstances(record.instance)) childInstances.add(cached)
-    }
     return childInstances.size
   }
 
@@ -594,11 +591,48 @@ export class RuntimeRegistry {
       const all = children.slice()
       const active = new Set(children.map((child) => child.instance))
       for (const instance of getKeepAliveCachedInstances(record.instance)) {
-        if (!active.has(instance)) all.push({ instance, inactive: true })
+        if (active.has(instance) || isBeingDestroyed(instance) || isComponentHidden(instance))
+          continue
+        active.add(instance)
+        all.push({ instance, inactive: true })
       }
       return all
     }
     return children
+  }
+
+  // A single VNode can contain tens of thousands of siblings. Keep the
+  // ordinary walker for component roots, Suspense, KeepAlive and Vapor.
+  async readSnapshotChildren(
+    record: ComponentRecord,
+    checkpoint: () => Promise<void> | undefined,
+    invalidated: () => boolean,
+  ): Promise<WalkedComponentChild[]> {
+    const instance = record.instance
+    const tree = readObjectProperty(instance, 'subTree')
+    if (
+      tree &&
+      !isVaporInstance(instance) &&
+      !isKeepAlive(instance) &&
+      !readObjectProperty(tree, 'component') &&
+      !readObjectProperty(tree, 'suspense')
+    ) {
+      const children = readUnknownProperty(tree, 'children')
+      if (Array.isArray(children) && children.length >= 256) {
+        const result: WalkedComponentChild[] = []
+        const tags: ComponentTreeNodeTag[] = []
+        for (const child of children) {
+          if (child && typeof child === 'object') collectVNodeChildren(child, tags, result)
+          const pause = checkpoint()
+          if (pause) {
+            await pause
+            if (invalidated()) break
+          }
+        }
+        return result
+      }
+    }
+    return this.getComponentChildren(record)
   }
 
   refreshChild(
