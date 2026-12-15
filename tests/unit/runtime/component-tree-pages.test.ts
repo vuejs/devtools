@@ -187,6 +187,24 @@ describe('bounded component expansion', () => {
     expect(pages).toBeGreaterThan(1)
   })
 
+  it('tracks duplicate children only once and excludes already revealed siblings', async () => {
+    const { instances } = setup(3)
+    const [root, first, second, third] = instances
+    root!.subTree.children.push({ component: second! })
+    const snapshot = await runtime.query({ type: 'components:treeSnapshot', appId: 'app:0' })
+    expect(snapshot.nodes[0]?.childCount).toBe(3)
+    const record = runtime.registry.ensureComponent('app:0', first!, root!, 2)!
+    runtime.components.revealPath('app:0', record.id)
+    expect(runtime.components.isPendingChild(first!)).toBe(false)
+    expect(runtime.components.isPendingChild(second!)).toBe(true)
+    expect(runtime.components.isPendingChild(third!)).toBe(true)
+    const patches: unknown[] = []
+    runtime.subscribe('components:treePatched', (event) => patches.push(...event.patches))
+    runtime.dispatch({ type: 'component:remove', appId: 'app:0', instance: second!, time: 3 })
+    expect(patches).toContainEqual({ op: 'update', id: 'app:0:root', changes: { childCount: 2 } })
+    expect(runtime.components.isPendingChild(second!)).toBe(false)
+  })
+
   it('can cancel and restart without losing nodes already marked visible', async () => {
     setup(1000)
     const { componentId, page } = await firstPage()
