@@ -7,8 +7,6 @@ import { Pane, Splitpanes } from 'splitpanes'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { buildComponentTree } from '../composables/component-tree'
 import {
-  findPreferredComponent,
-  persistComponentSelection,
   readFavoriteComponentKeys,
   readStoredComponentSelection,
   toggleFavoriteComponent,
@@ -31,6 +29,7 @@ const {
   cancelComponentInspection,
   cancelComponentTreeExpansion,
   components,
+  componentRoutePath,
   componentTreeTruncated,
   componentInspecting,
   componentState,
@@ -43,12 +42,14 @@ const {
   inspectSelectedComponentDom,
   openSelectedComponentInEditor,
   openInEditorAvailable,
+  persistSelectedComponent,
   scrollToSelectedComponent,
+  restorePreferredComponent,
   selectComponent: setSelectedComponent,
   selectedComponent,
   selectedComponentId,
   selectedApp,
-  routerSnapshot,
+  runtimeVersion,
   showMoreComponentStateEntries,
   unhighlightComponent,
 } = useDevtoolsClient()
@@ -66,10 +67,6 @@ const favoriteComponentKeys = ref<Set<string>>(new Set())
 let observer: ResizeObserver | undefined
 let restoredSelectionScope = ''
 
-const componentRoutePath = computed(
-  () =>
-    routerSnapshot.value.currentRoute?.path ?? routerSnapshot.value.currentRoute?.fullPath ?? '/',
-)
 const componentSelectionScope = computed(
   () =>
     `${selectedApp.value?.id ?? 'default'}:${selectedApp.value?.name ?? 'app'}:${componentRoutePath.value}`,
@@ -120,6 +117,10 @@ const componentTreeActions = computed<ComponentPageAction[]>(() => [
   },
 ])
 
+watch(runtimeVersion, () => {
+  restoredSelectionScope = ''
+})
+
 watch(
   [selectedApp, componentRoutePath, components],
   ([app, routePath, nodes]) => {
@@ -130,14 +131,15 @@ watch(
     if (scope === restoredSelectionScope && selectedExists) return
 
     favoriteComponentKeys.value = readFavoriteComponentKeys(appScope)
-    const isFirstSelection = !restoredSelectionScope
+    const keepValidSelection = !restoredSelectionScope && selectedExists
     restoredSelectionScope = scope
-    if (isFirstSelection && selectedExists) return
-    const preferred = findPreferredComponent(
-      nodes,
-      readStoredComponentSelection(appScope, routePath),
-    )
-    if (preferred && preferred.id !== selectedComponentId.value) setSelectedComponent(preferred.id)
+    const key = readStoredComponentSelection(appScope, routePath)
+    if (key)
+      void restorePreferredComponent(
+        key,
+        keepValidSelection,
+        () => isTreeMounted.value && componentSelectionScope.value === scope,
+      )
   },
   { immediate: true },
 )
@@ -216,13 +218,6 @@ function toggleComponentFavorite(componentId: string) {
   favoriteComponentKeys.value = toggleFavoriteComponent(`${app.id}:${app.name}`, component)
 }
 
-function persistSelectedComponent(componentId: string) {
-  const app = selectedApp.value
-  const component = components.value.find((item) => item.id === componentId)
-  if (!app || !component) return
-  persistComponentSelection(`${app.id}:${app.name}`, componentRoutePath.value, component)
-}
-
 async function scrollToComponent() {
   await runComponentAction(scrollToSelectedComponent)
 }
@@ -290,6 +285,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  isTreeMounted.value = false
   cancelComponentTreeExpansion()
   observer?.disconnect()
   window.removeEventListener('keydown', handleComponentsKeydown)
