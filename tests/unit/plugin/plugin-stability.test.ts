@@ -55,6 +55,47 @@ describe('plugin API stability', () => {
     expect(events).toEqual(['first', 'later', 'first'])
   })
 
+  it('keeps registration order within each visit and waits for asynchronous handlers before the next node', async () => {
+    kit = createKit()
+    const { app } = createComponentTreeFixture(3)
+    kit.runtime.dispatch({ type: 'app:init', app, version: '3.5.47', vueTypes: {}, time: 1 })
+    const calls: string[] = []
+    await kit.plugins.register({ id: 'mixed', app }, (api) => {
+      api.on.visitComponentTree(async ({ treeNode }) => {
+        const node = treeNode as { id: string; tags: { label: string }[] }
+        calls.push('start ' + node.id)
+        await Promise.resolve()
+        node.tags.push({ label: 'later' })
+        calls.push('end ' + node.id)
+      })
+      api.on.visitComponentTree(({ treeNode }) => {
+        const node = treeNode as { id: string; tags: { label: string }[] }
+        node.tags.push({ label: 'now' })
+        calls.push('sync ' + node.id)
+      })
+    })
+    await kit.plugins.register({ id: 'another', app }, (api) => {
+      api.on.visitComponentTree(({ treeNode }) => {
+        calls.push('next ' + (treeNode as { id: string }).id)
+      })
+    })
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    const result = await kit.runtime.query({
+      type: 'components:treeChildren',
+      appId: 'app:0',
+      payload: { componentId: 'app:0:root' },
+    })
+    expect(calls).toEqual(
+      ['app:0:1', 'app:0:2'].flatMap((id) =>
+        ['start ', 'sync ', 'next ', 'end '].map((prefix) => prefix + id),
+      ),
+    )
+    expect(result.nodes.map((n) => n.tags?.map((t) => t.label))).toEqual([
+      ['now', 'later'],
+      ['now', 'later'],
+    ])
+  })
+
   describe('hook error isolation', () => {
     it('keeps other plugins working when one hook handler throws', async () => {
       kit = createKit()

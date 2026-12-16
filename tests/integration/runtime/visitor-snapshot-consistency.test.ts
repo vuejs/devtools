@@ -390,3 +390,208 @@ it.each(['visit', 'measurement'])(
     expect(measureRuntimeMessageBytes(result)).toBeLessThanOrEqual(limit)
   },
 )
+
+it('keeps a page published while another panel is indexing a shallower snapshot', async () => {
+  const { app, instances } = createComponentTreeFixture(258, { branching: 256 })
+  const rt = setup(app)
+  rt.budget.components.maxInitialDepth = 1
+  await rt.query(query)
+  const leaf = instances[257]!
+  const leafId = 'app:0:257'
+  let enter!: () => void, release!: () => void
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve
+  })
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let serialized = 0
+  rt.setPluginHookRunner(async (_, payload) => {
+    const { componentInstance, treeNode } = payload as Visit
+    if (componentInstance === leaf) {
+      enter()
+      await gate
+      treeNode.tags!.push({ label: 'paged' })
+      return
+    }
+    const tag = {
+      label: 'snapshot',
+      toJSON() {
+        serialized++
+        return { label: 'snapshot' }
+      },
+    }
+    treeNode.tags!.push(tag)
+  })
+  const page = rt.query({
+    type: 'components:treeChildren',
+    appId,
+    payload: { componentId: childId },
+  })
+  await entered
+  // The deeper branch of the first child has already been indexed when the slice yields.
+  const pause = forceYield(
+    async () => {
+      release()
+      await page
+    },
+    () => serialized === 257,
+  )
+  const shallow = await rt.query(query)
+  expect(pause).toHaveBeenCalledOnce()
+  expect(shallow.nodes).toHaveLength(257)
+  expect((await page).nodes[0]).toMatchObject({ id: leafId, tags: [{ label: 'paged' }] })
+  const visible = rt.components.isVisible(appId, leafId)
+  const removed: string[] = []
+  rt.subscribe('components:treePatched', (e) => {
+    for (const patch of e.patches) if (patch.op === 'remove') removed.push(patch.id)
+  })
+  instances[1]!.subTree.children.pop()
+  rt.dispatch({ type: 'component:remove', appId, instance: leaf, time: 2 })
+  expect({ visible, removed }).toEqual({ visible: true, removed: [leafId] })
+})
+
+it('returns nodes already published when a page is cancelled during a visitor', async () => {
+  const { app, instances } = createComponentTreeFixture(260, { branching: 259 })
+  const rt = setup(app)
+  rt.budget.components.maxInitialDepth = 0
+  await rt.query(query)
+  vi.spyOn(performance, 'now').mockReturnValue(0)
+  const read = (cursor?: string) =>
+    rt.query({ type: 'components:treeChildren', appId, payload: { componentId: rootId, cursor } })
+  const first = await read()
+  expect(first.nodes).toHaveLength(256)
+  rt.setPluginHookRunner(async (_, payload) => {
+    if ((payload as Visit).componentInstance === instances[258]) {
+      await Promise.resolve()
+      rt.components.cancelChildrenPage(appId, first.cursor!)
+    }
+  })
+  const aborted = await read(first.cursor)
+  expect(aborted.cursor).toBeUndefined()
+  expect(aborted.nodes.map((n) => n.id)).toEqual(['app:0:257'])
+  expect(rt.components.isVisible(appId, 'app:0:257')).toBe(true)
+  expect(rt.components.isVisible(appId, 'app:0:258')).toBe(false)
+})
+
+it('decorates a children page beyond the initial depth without byte truncation', async () => {
+  const { app } = createComponentTreeFixture(2)
+  const rt = setup(app)
+  rt.budget.components.maxInitialDepth = 0
+  rt.setPluginHookRunner(async (_, payload) => {
+    await Promise.resolve()
+    const { treeNode } = payload as Visit
+    treeNode.tags!.push({ label: 'page tag' })
+  })
+  const initial = await rt.query(query)
+  expect(initial.truncated).toBeUndefined()
+  const page = await rt.query({
+    type: 'components:treeChildren',
+    appId,
+    payload: { componentId: rootId },
+  })
+  expect(page.nodes[0]?.tags).toEqual([{ label: 'page tag' }])
+})
+
+it('refreshes a renamed child across a byte boundary without skipping or repeating rows', async () => {
+  const { app, instances } = createComponentTreeFixture(4)
+  const rt = setup(app)
+  rt.budget.components.maxInitialDepth = 0
+  await rt.query(query)
+  rt.budget.transport.maxMessageBytes = 1024
+  vi.spyOn(performance, 'now').mockReturnValue(0)
+  // The visitor can run again for a row that did not fit. Only the returned rows must be unique.
+  rt.setPluginHookRunner(async (_, payload) => {
+    const { treeNode } = payload as Visit
+    treeNode.tags!.push({ label: 'x'.repeat(300) })
+  })
+  const read = (cursor?: string) =>
+    rt.query({ type: 'components:treeChildren', appId, payload: { componentId: rootId, cursor } })
+  const first = await read()
+  instances[2]!.type.name = 'Renamed'
+  const second = await read(first.cursor)
+  const last = await read(second.cursor)
+  expect(second.nodes[0]?.name).toBe('Renamed')
+  expect([first, second, last].flatMap((page) => page.nodes.map((node) => node.id))).toEqual([
+    childId,
+    'app:0:2',
+    'app:0:3',
+  ])
+})
+
+it('continues reading after 30 seconds when each visitor makes progress', async () => {
+  const { app } = createComponentTreeFixture(3)
+  const rt = setup(app)
+  rt.budget.components.maxInitialDepth = 0
+  await rt.query(query)
+  let time = 0
+  vi.spyOn(Date, 'now').mockImplementation(() => time)
+  vi.spyOn(performance, 'now').mockImplementation(() => time)
+  const read = (cursor?: string) =>
+    rt.query({ type: 'components:treeChildren', appId, payload: { componentId: rootId, cursor } })
+  rt.setPluginHookRunner(async () => {
+    time += 20_000
+  })
+  const first = await read()
+  expect(first.nodes.map((n) => n.id)).toEqual([childId])
+  expect(first.cursor).toBeDefined()
+  // More than 30 seconds since the request, only 15 since the first visitor finished.
+  time += 15_000
+  const rest = await read(first.cursor)
+  expect(rest.nodes.map((n) => n.id)).toEqual(['app:0:2'])
+  expect(rest.cursor).toBeUndefined()
+})
+
+it('expires a visitor stalled on one node and ignores its late result', async () => {
+  const { app } = createComponentTreeFixture(3)
+  const rt = setup(app)
+  rt.budget.components.maxInitialDepth = 0
+  await rt.query(query)
+  let time = 0
+  vi.spyOn(Date, 'now').mockImplementation(() => time)
+  vi.spyOn(performance, 'now').mockImplementation(() => time)
+  const read = (componentId: string, cursor?: string) =>
+    rt.query({ type: 'components:treeChildren', appId, payload: { componentId, cursor } })
+  rt.setPluginHookRunner(async (_, payload) => {
+    if ((payload as Visit).treeNode.id === childId) {
+      time += 5
+      return
+    }
+    time += 31_000
+    // Another branch triggers the sweep while this visitor is still pending.
+    await read(childId)
+  })
+  const first = await read(rootId)
+  expect(first.cursor).toBeDefined()
+  const late = await read(rootId, first.cursor)
+  expect(late).toEqual({ nodes: [] })
+  expect(rt.components.isVisible(appId, 'app:0:2')).toBe(false)
+  await expect(read(rootId, first.cursor)).rejects.toThrow('Component expansion expired')
+})
+
+it('reclaims all 32 slots held by stalled first pages on the next expansion', async () => {
+  const { app } = createComponentTreeFixture(2)
+  const rt = setup(app)
+  rt.budget.components.maxInitialDepth = 0
+  await rt.query(query)
+  let time = 0
+  vi.spyOn(Date, 'now').mockImplementation(() => time)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  rt.setPluginHookRunner(() => gate)
+  const read = () =>
+    rt.query({ type: 'components:treeChildren', appId, payload: { componentId: rootId } })
+  const blocked = Array.from({ length: 32 }, () => read())
+  try {
+    await expect(read()).rejects.toThrow('Too many pending component expansions')
+    time = 31_000
+    rt.setPluginHookRunner(async () => {})
+    const fresh = await read()
+    expect(fresh.nodes.map((node) => node.id)).toEqual([childId])
+  } finally {
+    release()
+    await Promise.all(blocked)
+  }
+})

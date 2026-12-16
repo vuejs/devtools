@@ -1,4 +1,11 @@
+import {
+  getComponentPreferenceKey,
+  matchesComponentFilter,
+  type ComponentFilterTerm,
+} from '@vue/devtools-kit/client'
 import type { ComponentSnapshot, ComponentTreeNodeTag } from './devtools-client'
+
+export { getComponentPreferenceKey, type ComponentFilterTerm }
 
 export interface ComponentInspectorTreeNode {
   id: string
@@ -117,11 +124,6 @@ function formatComponentDuration(component: ComponentSnapshot): string | undefin
   return `${duration.toFixed(1)}ms`
 }
 
-export interface ComponentFilterTerm {
-  field: 'all' | 'file' | 'tag' | 'favorite'
-  value: string
-}
-
 export interface ComponentFilterQuery {
   positive: ComponentFilterTerm[]
   negative: ComponentFilterTerm[]
@@ -153,12 +155,6 @@ export function parseComponentFilter(filterValue: string): ComponentFilterQuery 
   }
 
   return query
-}
-
-export function getComponentPreferenceKey(
-  component: Pick<ComponentSnapshot, 'file' | 'name'>,
-): string {
-  return JSON.stringify([component.file ?? '', component.name])
 }
 
 export function matchesComponentFilterQuery(
@@ -201,29 +197,4 @@ function matchesAnyComponentFilter(
   favoriteComponentKeys: ReadonlySet<string>,
 ): boolean {
   return terms.some((term) => matchesComponentFilter(component, term, favoriteComponentKeys))
-}
-
-function matchesComponentFilter(
-  component: ComponentSnapshot,
-  term: ComponentFilterTerm,
-  favoriteComponentKeys: ReadonlySet<string>,
-): boolean {
-  switch (term.field) {
-    case 'file':
-      return !!component.file?.toLowerCase().includes(term.value)
-    case 'tag':
-      return !!component.tags?.some(
-        (tag) =>
-          tag.label.toLowerCase().includes(term.value) ||
-          tag.tooltip?.toLowerCase().includes(term.value),
-      )
-    case 'favorite':
-      return favoriteComponentKeys.has(getComponentPreferenceKey(component))
-    case 'all':
-      return (
-        component.name.toLowerCase().includes(term.value) ||
-        !!component.file?.toLowerCase().includes(term.value) ||
-        !!component.tags?.some((tag) => tag.label.toLowerCase().includes(term.value))
-      )
-  }
 }
