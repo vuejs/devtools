@@ -500,6 +500,7 @@ export class ComponentTreeStore {
     maxBytes: number,
     visit: TreeVisitor,
     watch: (invalidate: () => void) => () => void,
+    onUnvisited?: (record: ComponentRecord) => void,
   ): Promise<ComponentTreeSnapshot> {
     const appId = app.id
     const token = { seen: new Set<InstanceRef>(), updated: new Set<InstanceRef>(), isDirty: false }
@@ -517,6 +518,7 @@ export class ComponentTreeStore {
     })
     const retired = () => this.registry.getApp(appId) !== app || requests !== this.visitorRequests
     const empty = { appId, version: 0, nodes: [] }
+    let fallback: ComponentTreeSnapshot | undefined
     const lastAttempt = 4
     try {
       attempts: for (let attempt = 0; attempt <= lastAttempt && !retired(); attempt++) {
@@ -721,6 +723,7 @@ export class ComponentTreeStore {
           this.visibleNodesByApp.set(appId, visible)
           this.expandedNodesByApp.set(appId, expanded)
           this.appVersions.set(appId, snapshot.version)
+          if (attempt === lastAttempt) fallback = snapshot
           return snapshot
         }
       }
@@ -733,10 +736,19 @@ export class ComponentTreeStore {
         const previous = record && decorated.get(record.instance)
         if (previous) Object.assign(node, diffComponentSnapshot(previous.raw, previous.visited))
       }
-      return this.fitSnapshot(snapshot, maxBytes)
+      fallback = this.fitSnapshot(snapshot, maxBytes)
+      return fallback
     } finally {
       stop()
       if (isCurrent()) requests.delete(appId)
+      // Once the fallback is published, finish its missing decorations through
+      // the same cancellable queue as subsequent renders.
+      if (fallback && onUnvisited) {
+        for (const node of fallback.nodes) {
+          const record = app.components.get(node.id)
+          if (record && !decorated.has(record.instance)) onUnvisited(record)
+        }
+      }
     }
   }
 
@@ -861,14 +873,14 @@ export class ComponentTreeStore {
     componentId: ComponentId,
     cursor: string | undefined,
     maxMessageBytes: number,
-    options?: { visit: TreeVisitor },
+    options?: { visit?: TreeVisitor },
   ): ComponentTreePageMessage | Promise<ComponentTreePageMessage>
   readChildrenPage(
     appId: AppId,
     componentId: ComponentId,
     cursor: string | undefined,
     maxMessageBytes: number,
-    options?: { visit: TreeVisitor },
+    options?: { visit?: TreeVisitor },
   ): ComponentTreePageMessage | Promise<ComponentTreePageMessage> {
     const now = Date.now()
     for (const [key, value] of this.expansions) {
@@ -899,20 +911,57 @@ export class ComponentTreeStore {
         this.collectPendingChildren(appId, componentId, expansion.children),
       )
       this.expansions.set(id, expansion)
+      // Element-wrapped Vapor rows are tracked in mount order. Sort once
+      // across page boundaries, yielding only for large asynchronous requests.
+      if (isVaporInstance(parent.instance) && expansion.children.length > 1) {
+        const rows: (WalkedComponentChild & Pick<ComponentRecord, 'domOrder'>)[] =
+          expansion.children
+        const checkpoint = options && rows.length >= 8192 ? createTreeSlice() : undefined
+        const current = expansion
+        let index = 0
+        const prepare = (): ComponentTreePageMessage | Promise<ComponentTreePageMessage> => {
+          if (this.expansions.get(id!) !== current) return { nodes: [] }
+          while (index < rows.length) {
+            this.registry.refreshDomOrder(rows[index++]!, current.domOrder)
+            const pause = checkpoint?.()
+            if (pause)
+              return pause.then(() => {
+                current.domOrder.preparePage()
+                return prepare()
+              })
+          }
+          rows.sort(
+            (a, b) =>
+              Number(!!a.inactive) - Number(!!b.inactive) ||
+              compareIndexLists(a.domOrder ?? [], b.domOrder ?? []),
+          )
+          return this.readExpansionPage(current, id!, maxMessageBytes, options?.visit)
+        }
+        return prepare()
+      }
     }
 
-    const { parent } = expansion
-    if (parent.appId !== appId || parent.id !== componentId)
+    if (expansion.parent.appId !== appId || expansion.parent.id !== componentId)
       throw new Error('Component expansion target changed')
+    return this.readExpansionPage(expansion, id!, maxMessageBytes, options?.visit)
+  }
+
+  private readExpansionPage(
+    expansion: ComponentExpansion,
+    id: string,
+    maxMessageBytes: number,
+    visit?: TreeVisitor,
+  ): ComponentTreePageMessage | Promise<ComponentTreePageMessage> {
+    const { parent } = expansion
+    const { appId, id: componentId } = parent
     if (this.registry.getComponent(componentId, appId) !== parent) {
-      this.deleteExpansion(id!)
+      this.deleteExpansion(id)
       return { nodes: [] }
     }
     this.visitorRequests.delete(appId)
     this.getExpandedNodes(appId).add(componentId)
-    expansion.touchedAt = now
-    if (options)
-      return this.readVisitedPage(expansion, { id: id!, maxMessageBytes, visit: options.visit })
+    expansion.touchedAt = Date.now()
+    if (visit) return this.readVisitedPage(expansion, { id, maxMessageBytes, visit })
     const nodes: ComponentSnapshot[] = []
     const cache = expansion.domOrder
     cache.preparePage()
@@ -926,7 +975,7 @@ export class ComponentTreeStore {
         const node = this.toSnapshot(record)
         const size = measureRuntimeMessageBytes(node) + 1
         if (size > byteLimit) {
-          this.deleteExpansion(id!)
+          this.deleteExpansion(id)
           throw new Error('Component metadata exceeds the message budget')
         }
         if (bytes + size > byteLimit) break
@@ -941,7 +990,7 @@ export class ComponentTreeStore {
     }
     expansion.page++
     if (expansion.index >= expansion.children.length) {
-      this.deleteExpansion(id!)
+      this.deleteExpansion(id)
       return { nodes }
     }
     return { nodes, cursor: `${id}:${expansion.page}` }
@@ -965,7 +1014,8 @@ export class ComponentTreeStore {
       const child = expansion.children[expansion.index]!
       const record = this.registry.refreshChild(parent, child, domOrder)
       if (record && !record.hidden) {
-        const node = copyVisitorNode(this.toSnapshot(record))
+        const raw = this.toSnapshot(record)
+        const node = copyVisitorNode(raw)
         await visit(node, record.instance)
         // Only completed visits extend the cursor's lifetime.
         expansion.touchedAt = Date.now()
@@ -988,7 +1038,8 @@ export class ComponentTreeStore {
           // A snapshot that started during the hook may already have indexed
           // this branch. Its draft must not overwrite the newly published page.
           this.visitorRequests.delete(appId)
-          this.upsert(record, false)
+          const changes = diffComponentSnapshot(raw, node)
+          this.upsert(record, false, changes && { changes, nativeTags: raw.tags })
           this.getVisibleNodes(appId).add(record.id)
           nodes.push(node)
         }

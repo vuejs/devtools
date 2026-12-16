@@ -333,6 +333,53 @@ describe('Vapor tree via devtools hooks', () => {
     expect(keys()).toEqual(["'c'", "'b'", "'a'"])
   })
 
+  it('pages element-wrapped Vapor rows in DOM order after an offline reorder', async () => {
+    const items = ref(Array.from({ length: 1024 }, (_, i) => i))
+    const Row = defineVaporComponent({ name: 'Row', setup: () => template('<i></i>')() })
+    await mount(
+      defineVaporComponent({
+        name: 'Root',
+        setup: () => {
+          const div = template('<div></div>')() as Element
+          setInsertionState(div)
+          createFor(
+            () => items.value,
+            () => createComponent(Row),
+            (i: number) => i,
+          )
+          return div
+        },
+      }),
+    )
+    const rt = runtime!
+    rt.setCollectionActive(false, 0)
+    const last = document.querySelectorAll('i')[1023]
+    items.value.unshift(items.value.pop()!)
+    await nextTick()
+    expect(document.querySelector('i')).toBe(last)
+    rt.setCollectionActive(true, 1)
+    const appId = 'app:0'
+    const tree = await rt.query({
+      type: 'components:treeSnapshot',
+      appId,
+      payload: { maxInitialNodes: 1024 },
+    })
+    expect(tree.nodes).toHaveLength(1)
+    const order: number[] = []
+    let cursor: string | undefined
+    do {
+      const page = await rt.query({
+        type: 'components:treeChildren',
+        appId,
+        payload: { componentId: tree.nodes[0]!.id, cursor },
+      })
+      for (const node of page.nodes) order.push(node.domOrder![0]!)
+      cursor = page.cursor
+    } while (cursor)
+    expect(order[0]).toBe(0)
+    expect(order).toEqual(items.value.map((_, i) => i))
+  })
+
   it('follows a v-for reorder in the live tree without a new snapshot', async () => {
     const items = ref(['a', 'b', 'c'])
     const Item = defineVaporComponent({ name: 'Item', setup: () => template('<i></i>')() })

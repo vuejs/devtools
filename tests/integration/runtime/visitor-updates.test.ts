@@ -501,3 +501,101 @@ it('visits hooks that settle within the slice serially and publishes a batch of 
   expect(results().map((batch) => batch.length)).toEqual([64, 64])
   expect(visited).toEqual(instances.slice(1).map((child) => 'app:0:' + child.uid))
 })
+
+it.each(['visit', 'fit', 'update', 'remove', 'pause', 'disconnect', 'snapshot'])(
+  'finishes missing visits after a bounded fallback and retires stale results (%s)',
+  async (mode) => {
+    const { runtime, child, instances, update, batches } = setup(6, 5)
+    runtime.budget.components.maxInitialDepth = 1
+    const add = (uid: number) => {
+      const instance = { ...child, uid, parent: child, subTree: { children: [] } }
+      child.subTree.children.push({ component: instance })
+      runtime.dispatch({ type: 'component:add', appId, parent: child, instance, time: uid })
+    }
+    if (mode === 'fit') {
+      const fit = runtime.components.fitSnapshot.bind(runtime.components)
+      vi.spyOn(runtime.components, 'fitSnapshot').mockImplementationOnce(
+        async (snapshot, limit, draft) => {
+          const depth = await fit(snapshot, limit, draft)
+          add(20)
+          return depth
+        },
+      )
+    }
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const calls: object[] = []
+    const target = instances[4]!
+    runtime.setPluginHookRunner(async (_, payload) => {
+      const { componentInstance, treeNode } = payload as Visit
+      calls.push(componentInstance)
+      if (calls.length <= 4) add(10 + calls.length)
+      if (componentInstance === target) await gate
+      treeNode.tags!.push({ label: treeNode.id })
+    })
+    const tree = await runtime.query(query)
+    expect(tree.nodes).toHaveLength(6)
+    expect(tree.nodes.filter((node) => node.tags?.length)).toHaveLength(4)
+    const labels = () =>
+      batches
+        .flat()
+        .flatMap((patch) =>
+          patch.op === 'update' ? (patch.changes.tags ?? []).map((tag) => tag.label) : [],
+        )
+    try {
+      if (mode === 'update') {
+        update(30, target)
+        await runtime.scheduler.flush()
+      }
+      await vi.waitFor(() => expect(calls).toContain(target))
+      if (mode === 'remove')
+        runtime.dispatch({ type: 'component:remove', appId, instance: target, time: 40 })
+      if (mode === 'pause' || mode === 'disconnect')
+        runtime.setCollectionActive(false, mode === 'pause' ? 1 : 0)
+      if (mode === 'snapshot') {
+        runtime.setPluginHookRunner(undefined)
+        await runtime.query(query)
+      }
+    } finally {
+      release()
+    }
+    if (['visit', 'fit', 'update'].includes(mode)) {
+      await vi.waitFor(() => expect(labels().sort()).toEqual(['app:0:4', 'app:0:5']))
+      expect(calls).toHaveLength(6)
+      expect(new Set(calls).size).toBe(6)
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(labels()).not.toContain('app:0:4')
+    }
+  },
+)
+
+it.each([false, true])(
+  'retains paged plugin tags across an update (native tag changed: %s)',
+  async (changed) => {
+    const { runtime, child, update, batches } = setup()
+    const suspense = { suspenseKey: 'suspense default' }
+    Object.assign(child, { suspense })
+    await runtime.query(query)
+    const visit = vi.fn(async (_: string, payload: unknown) => {
+      const { treeNode } = payload as Visit
+      treeNode.tags!.push({ label: 'plugin' })
+    })
+    runtime.setPluginHookRunner(visit)
+    const page = await runtime.query({
+      type: 'components:treeChildren',
+      appId,
+      payload: { componentId: 'app:0:root' },
+    })
+    expect(page.nodes[0]?.tags?.map((tag) => tag.label)).toEqual(['suspense default', 'plugin'])
+    if (changed) suspense.suspenseKey = 'suspense fallback'
+    update(5)
+    await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(2))
+    const tags = [expect.objectContaining({ label: 'suspense fallback' }), { label: 'plugin' }]
+    expect(batches.flat()).toEqual([
+      { op: 'update', id, changes: changed ? { updatedAt: 5, tags } : { updatedAt: 5 } },
+    ])
+  },
+)
