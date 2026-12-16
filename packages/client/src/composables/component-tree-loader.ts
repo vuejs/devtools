@@ -1,5 +1,6 @@
 import type { ComponentTreePatch } from '@vue/devtools-kit'
 import type { DevtoolsRpcClient } from '@vue/devtools-kit/client'
+import { shallowReactive } from 'vue'
 
 interface TreeLoaderOptions {
   getClient(): DevtoolsRpcClient | undefined
@@ -16,7 +17,7 @@ interface ExpansionJob {
 }
 
 export function createComponentTreeLoader(options: TreeLoaderOptions) {
-  const jobs = new Map<string, ExpansionJob>()
+  const jobs = shallowReactive(new Map<string, ExpansionJob>())
 
   function cancel(componentId?: string) {
     for (const [id, job] of jobs) {
@@ -90,7 +91,7 @@ export function createComponentTreeLoader(options: TreeLoaderOptions) {
     }
   }
 
-  return { expand, cancel, observe }
+  return { expand, cancel, observe, isExpanding: (id: string) => jobs.has(id) }
 }
 
 async function yieldToBrowser(): Promise<void> {
