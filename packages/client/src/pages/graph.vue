@@ -29,6 +29,7 @@ const {
   componentStateLoading,
   error,
   expandComponentTreeNode,
+  isComponentTreeNodeExpanding,
   highlightComponent,
   inspectComponentInPage,
   persistSelectedComponent,
@@ -148,6 +149,7 @@ onUnmounted(() => {
               :actions="componentTreeActions"
               component-labels
               :collapse-unloaded="componentTreeTruncated"
+              :is-expanding="isComponentTreeNodeExpanding"
               :default-expand-depth="99"
               :empty-text="error ?? 'No components'"
               :nodes="componentTreeNodes"

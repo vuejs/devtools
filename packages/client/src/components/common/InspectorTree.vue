@@ -54,6 +54,7 @@ const props = withDefaults(
     actions?: InspectorTreeAction[]
     defaultExpandDepth?: number
     collapseUnloaded?: boolean
+    isExpanding?: (nodeId: string) => boolean
     componentLabels?: boolean
     stateKey?: string
   }>(),
@@ -245,7 +246,8 @@ function isTreeNodeCollapsed(node: InspectorTreeNode, depth: number): boolean {
     return false
   }
   if (collapsedNodeIds.value.has(nodeId)) return true
-  if (props.collapseUnloaded && node.hasChildren && !node.children?.length) return true
+  if (props.collapseUnloaded && node.hasChildren && !node.children?.length)
+    return !props.isExpanding?.(nodeId)
   if (expandedNodeIds.value.has(nodeId)) return false
   return depth >= props.defaultExpandDepth
 }

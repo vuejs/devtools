@@ -106,6 +106,65 @@ it('finds an unloaded component even when its parent is also missing', async () 
   }
 })
 
+it.each(['click', 'keyboard'])('cancels a pending first page and retries via %s', async (input) => {
+  await load()
+  const wrapper = page()
+  const toggle = (key: string) =>
+    input === 'click'
+      ? wrapper.get('[aria-level="1"] button').trigger('click')
+      : wrapper.get('[role="tree"]').trigger('keydown', { key })
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let requests = 0
+  kit.runtime.registerQuery('components:treeChildren', async () => {
+    const id = ++requests === 1 ? 'stale' : 'current'
+    if (id === 'stale') await blocked
+    return { nodes: [{ id, parentId: root, appId, name: id, updatedAt: 1 }] }
+  })
+  try {
+    await flushPromises()
+    await toggle('ArrowRight')
+    await flushPromises()
+    expect.soft(wrapper.get('[aria-level="1"]').attributes('aria-expanded')).toBe('true')
+    await toggle('ArrowLeft')
+    expect(wrapper.get('[aria-level="1"]').attributes('aria-expanded')).toBe('false')
+    await toggle('ArrowRight')
+    await flushPromises()
+    expect.soft(requests).toBe(2)
+    expect.soft(client.components.value.map((node) => node.id)).toEqual([root, 'current'])
+    release()
+    await flushPromises()
+    expect(client.components.value.map((node) => node.id)).toEqual([root, 'current'])
+  } finally {
+    release()
+    wrapper.unmount()
+  }
+})
+
+it.each(['empty', 'failed'])('allows retry after a first page is %s', async (mode) => {
+  await load()
+  const wrapper = page()
+  let requests = 0
+  kit.runtime.registerQuery('components:treeChildren', async () => {
+    if (++requests === 1) {
+      if (mode === 'failed') throw new Error('Page failed')
+      return { nodes: [] }
+    }
+    return { nodes: [{ id: first, parentId: root, appId, name: 'Child', updatedAt: 1 }] }
+  })
+  try {
+    await wrapper.get('[aria-label="Expand"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[aria-label="Expand"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[aria-level="2"]').text()).toContain('Child')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('keeps a pending expansion across a live patch before its first page arrives', async () => {
   const fixture = nested(1201)
   const branch = fixture.instances[2]!
