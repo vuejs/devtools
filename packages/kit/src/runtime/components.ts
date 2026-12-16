@@ -374,7 +374,7 @@ export class ComponentTreeStore {
 
   scheduleUpdateVisit(
     record: ComponentRecord,
-    visit: (node: ComponentSnapshot, instance: InstanceRef) => Promise<void>,
+    visit: TreeVisitor,
     publish: (batch: ComponentTreePatchBatch) => void,
   ) {
     const { appId, instance } = record
@@ -395,7 +395,7 @@ export class ComponentTreeStore {
 
   private async visitUpdates(
     apps: Set<AppId>,
-    visit: (node: ComponentSnapshot, instance: InstanceRef) => Promise<void>,
+    visit: TreeVisitor,
     publish: (batch: ComponentTreePatchBatch) => void,
   ) {
     const checkpoint = createTreeSlice()
@@ -965,9 +965,7 @@ export class ComponentTreeStore {
       const child = expansion.children[expansion.index]!
       const record = this.registry.refreshChild(parent, child, domOrder)
       if (record && !record.hidden) {
-        const node = this.toSnapshot(record)
-        node.tags = node.tags?.map((tag) => ({ ...tag }))
-        node.domOrder = node.domOrder?.slice()
+        const node = copyVisitorNode(this.toSnapshot(record))
         await visit(node, record.instance)
         // Only completed visits extend the cursor's lifetime.
         expansion.touchedAt = Date.now()

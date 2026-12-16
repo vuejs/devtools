@@ -346,10 +346,14 @@ it.each(['expand', 'page', 'same page', 'reveal', 'pause'])(
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
-    const visit = vi.fn(async (_: string, payload: unknown) => {
-      await gate
-      ;(payload as Visit).treeNode.tags!.push({ label: 'visible' })
-    })
+    const visit = vi
+      .fn(async (_: string, payload: unknown) => {
+        ;(payload as Visit).treeNode.tags!.push({ label: 'paged' })
+      })
+      .mockImplementationOnce(async (_, payload) => {
+        await gate
+        ;(payload as Visit).treeNode.tags!.push({ label: 'visible' })
+      })
     runtime.setPluginHookRunner(visit)
     child.type.name = 'CurrentName'
     update()
@@ -357,12 +361,14 @@ it.each(['expand', 'page', 'same page', 'reveal', 'pause'])(
       await vi.waitFor(() => expect(visit).toHaveBeenCalledOnce())
       const target = mode === 'same page' ? 'app:0:root' : 'app:0:2'
       if (mode === 'expand') runtime.components.expand(appId, target)
-      if (mode === 'page' || mode === 'same page')
-        await runtime.query({
+      if (mode === 'page' || mode === 'same page') {
+        const page = await runtime.query({
           type: 'components:treeChildren',
           appId,
           payload: { componentId: target },
         })
+        expect(page.nodes[0]?.tags).toEqual([{ label: 'paged' }])
+      }
       if (mode === 'reveal') runtime.components.revealPath(appId, target)
       if (mode === 'pause') {
         runtime.setCollectionActive(false, 1)
