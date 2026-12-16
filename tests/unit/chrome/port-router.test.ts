@@ -164,6 +164,25 @@ describe('Chrome tab port router', () => {
     expect(dataMessages(iframePage)).toEqual([{ id: 'ping' }])
   })
 
+  it('rebinds to a remaining iframe when the automatic fallback disconnects', () => {
+    const router = createTabPortRouter({ injectPageRuntimeBridge: vi.fn() })
+    const panel = panelPort(2)
+    const first = pagePort(2, 3)
+    const remaining = pagePort(2, 5)
+
+    router.connect(panel)
+    router.connect(first)
+    router.connect(remaining)
+    first.disconnect()
+    panel.receive({ id: 'ping' })
+    remaining.receive({ id: 'pong' })
+
+    expect(lastFramesChanged(panel)?.activeFrameId).toBe(5)
+    expect(activations(panel).at(-1)?.frame.frameId).toBe(5)
+    expect(dataMessages(remaining)).toEqual([{ id: 'ping' }])
+    expect(dataMessages(panel)).toEqual([{ id: 'pong' }])
+  })
+
   it('switches forwarding to the selected frame without leaking control messages', () => {
     const router = createTabPortRouter({ injectPageRuntimeBridge: vi.fn() })
     const panel = panelPort(3)
@@ -199,9 +218,11 @@ describe('Chrome tab port router', () => {
     const router = createTabPortRouter({ injectPageRuntimeBridge: vi.fn() })
     const panel = panelPort(4)
     const firstDocument = pagePort(4, 0, 'doc-a')
+    const iframePage = pagePort(4, 1)
 
     router.connect(panel)
     router.connect(firstDocument)
+    router.connect(iframePage)
     firstDocument.disconnect()
     panel.receive({ id: 'while-navigating' })
 
@@ -214,6 +235,7 @@ describe('Chrome tab port router', () => {
     expect(activated?.reason).toBe('navigation')
     expect(dataMessages(nextDocument)).toEqual([{ id: 'after-navigation' }])
     expect(dataMessages(firstDocument)).toEqual([])
+    expect(dataMessages(iframePage)).toEqual([])
   })
 
   it('keeps an explicit frame selection sticky across that frame navigating', () => {
