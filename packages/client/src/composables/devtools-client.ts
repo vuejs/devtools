@@ -15,6 +15,7 @@ import type { DevToolsRpcClient } from '@vitejs/devtools-kit/client'
 import type { DevtoolsRpcClient, DevtoolsRpcEvent } from '@vue/devtools-kit/client'
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import { parseComponentFilter } from './component-tree'
+import { findPreferredComponent, persistComponentSelection } from './component-tree-preferences'
 import { applyComponentTreePatches as patchComponentTree } from '../utils/component-tree-patches'
 import { createDevtoolsConnection } from './devtools-connection'
 import { createDevtoolsTimeline } from './devtools-timeline'
@@ -45,8 +46,14 @@ const componentTreeSnapshotCount = ref(0)
 const inspectors = shallowRef<CustomInspectorSnapshot[]>([])
 const plugins = shallowRef<PluginSnapshot[]>([])
 const routerSnapshot = ref<RouterSnapshotMessage>(emptyRouterSnapshot)
+const componentRoutePath = computed(
+  () =>
+    routerSnapshot.value.currentRoute?.path ?? routerSnapshot.value.currentRoute?.fullPath ?? '/',
+)
 const selectedAppId = ref<string>()
 const selectedComponentId = ref<string>()
+// A user can explicitly choose the root, even when it is already the default.
+let explicitSelectionToken: object | undefined
 const loading = ref(false)
 const runtimeVersion = ref(0)
 let refreshVersion = 0
@@ -176,8 +183,10 @@ watch(
 )
 
 watch(components, (nodes) => {
-  if (!nodes.some((component) => component.id === selectedComponentId.value))
+  if (!nodes.some((component) => component.id === selectedComponentId.value)) {
+    explicitSelectionToken = undefined
     selectedComponentId.value = nodes[0]?.id
+  }
 })
 
 const { settings } = useDevtoolsSettings()
@@ -239,6 +248,7 @@ export function useDevtoolsClient() {
   return {
     apps,
     components,
+    componentRoutePath,
     componentTreeTruncated,
     componentState,
     componentStateLoading,
@@ -300,6 +310,8 @@ export function useDevtoolsClient() {
     scrollToSelectedComponent,
     selectApp,
     selectComponent,
+    persistSelectedComponent,
+    restorePreferredComponent,
     selectFrame,
     selectInspectorNode,
     selectTimelineLayer,
@@ -392,6 +404,7 @@ function invalidateRefresh() {
   recoveryPatches = undefined
   loading.value = false
   connected.value = false
+  explicitSelectionToken = undefined
   runtimeVersion.value++
 }
 
@@ -543,13 +556,16 @@ async function refreshInvalidatedTree(client: DevtoolsRpcClient, appId: string) 
   }
 }
 
-// Follow the previous path, but only publish nodes confirmed by fresh expansion pages.
+// Follow either the prior tree or a fresh ancestor-inclusive search result.
+// Only publish nodes confirmed by fresh expansion pages.
 async function restoreSelectedPath(
   nodes: ComponentSnapshot[],
   selection: ComponentSnapshot,
   isCurrent: () => boolean,
+  source = components.value,
 ) {
-  const previous = new Map(components.value.map((node) => [node.id, node]))
+  const selectedId = selectedComponentId.value
+  const previous = new Map(source.map((node) => [node.id, node]))
   const visible = new Map(nodes.map((node) => [node.id, node]))
   const path: string[] = []
   let current = selection
@@ -569,7 +585,7 @@ async function restoreSelectedPath(
     const loader = createComponentTreeLoader({
       getClient: getRpcClient,
       getAppId: () =>
-        isCurrent() && componentPageActive && selectedComponentId.value === selection.id
+        isCurrent() && componentPageActive && selectedComponentId.value === selectedId
           ? selection.appId
           : undefined,
       apply(patches) {
@@ -864,7 +880,7 @@ async function inspectComponentInPage(): Promise<ComponentInspectionResult | und
         })),
       )
     }
-    selectedComponentId.value = result.componentId
+    selectComponent(result.componentId)
     return result
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
@@ -982,7 +998,67 @@ function formatCommandError(value: unknown, fallback: string): string {
   }
 }
 
+async function restorePreferredComponent(
+  key: string,
+  keepValidSelection: boolean,
+  isCurrentScope: () => boolean,
+) {
+  if (keepValidSelection && explicitSelectionToken) return
+  const loaded = findPreferredComponent(components.value, key)
+  if (loaded) return selectComponent(loaded.id)
+
+  // Persisted keys contain [file, name], not a runtime-specific instance id.
+  let filter: string
+  try {
+    const parts: unknown = JSON.parse(key)
+    if (!Array.isArray(parts) || typeof parts[1] !== 'string' || !parts[1]) return
+    filter = typeof parts[0] === 'string' && parts[0] ? parts[0] : parts[1]
+  } catch {
+    return
+  }
+  const appId = selectedAppId.value
+  const client = getRpcClient()
+  if (!client || !appId || !capabilities.value.pagedComponentTree) return
+  const token = explicitSelectionToken
+  const version = runtimeVersion.value
+  const isCurrent = () =>
+    version === runtimeVersion.value &&
+    isCurrentScope() &&
+    selectedAppId.value === appId &&
+    explicitSelectionToken === token &&
+    getRpcClient() === client
+  const result = await client
+    .query({
+      type: 'components:search',
+      appId,
+      payload: { filter, includeAncestors: true },
+    })
+    .catch(() => undefined)
+  if (!isCurrent() || result?.appId !== appId) return
+  const target = findPreferredComponent(result.nodes, key)
+  if (!target) return
+
+  const nodes = components.value.slice()
+  const start = nodes.length
+  const incompleteParents = await restoreSelectedPath(nodes, target, isCurrent, result.nodes)
+  if (!isCurrent()) return
+  const inserted = nodes
+    .slice(start)
+    .map((node) => ({ op: 'insert' as const, parentId: node.parentId, node }))
+  applyComponentTreePatches(inserted)
+  if (components.value.some((entry) => entry.id === target.id)) selectComponent(target.id)
+  for (const id of incompleteParents) void componentTreeLoader.expand(id)
+}
+
+function persistSelectedComponent(componentId: string) {
+  const app = selectedApp.value
+  const component = components.value.find((item) => item.id === componentId)
+  if (!app || !component) return
+  persistComponentSelection(`${app.id}:${app.name}`, componentRoutePath.value, component)
+}
+
 function selectComponent(componentId: string) {
+  explicitSelectionToken = {}
   selectedComponentId.value = componentId
 }
 

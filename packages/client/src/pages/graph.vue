@@ -31,6 +31,7 @@ const {
   expandComponentTreeNode,
   highlightComponent,
   inspectComponentInPage,
+  persistSelectedComponent,
   reactivityGraphEnabled,
   selectComponent: setSelectedComponent,
   selectedComponent,
@@ -70,6 +71,7 @@ const componentTreeActions = computed<GraphPageAction[]>(() => [
 ])
 
 async function selectComponent(componentId: string) {
+  persistSelectedComponent(componentId)
   setSelectedComponent(componentId)
   await nextTick()
 }
@@ -84,8 +86,7 @@ async function inspectComponent() {
   if (!result) return
 
   filterComponentName.value = ''
-  setSelectedComponent(result.componentId)
-  await nextTick()
+  await selectComponent(result.componentId)
 }
 
 function runComponentTreeAction(index: number) {
