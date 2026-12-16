@@ -33,6 +33,7 @@ export function registerComponentHandlers(
   runtime: DevtoolsRuntime,
   timelineValueHandles: ValueHandleRegistry,
   highlight: ReturnType<typeof createComponentUpdateHighlight>,
+  onUnvisited: (record: ComponentRecord) => void,
 ) {
   runtime.registerQuery('components:treeChildren', (query) => {
     const componentId = readString(query.payload, 'componentId')
@@ -45,9 +46,7 @@ export function registerComponentHandlers(
       componentId,
       readString(query.payload, 'cursor'),
       runtime.budget.transport.maxMessageBytes,
-      withVisitor
-        ? { visit: (node, instance) => visitNode(runtime, node, instance, '') }
-        : undefined,
+      withVisitor ? { visit: (node, instance) => visitNode(runtime, node, instance, '') } : {},
     )
   })
 
@@ -91,6 +90,7 @@ export function registerComponentHandlers(
           reorder()
         }
       },
+      onUnvisited,
     )
   })
 

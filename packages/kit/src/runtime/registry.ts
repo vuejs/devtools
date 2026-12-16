@@ -657,7 +657,10 @@ export class RuntimeRegistry {
     )
   }
 
-  refreshDomOrder(record: ComponentRecord, cache: ComponentDomOrderCache): void {
+  refreshDomOrder(
+    record: Pick<ComponentRecord, 'instance' | 'domOrder'>,
+    cache: ComponentDomOrderCache,
+  ): void {
     record.domOrder = readComponentDomOrder(record.instance, cache)
   }
 

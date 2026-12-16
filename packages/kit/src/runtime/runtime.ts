@@ -442,7 +442,10 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
     status: 'ready',
     performance: runtime.performance.snapshot(),
   }))
-  registerComponentHandlers(runtime, timelineValueHandles, highlight!)
+  registerComponentHandlers(runtime, timelineValueHandles, highlight!, (record) => {
+    if (collectionActive)
+      components.scheduleUpdateVisit(record, visitUpdatedNode, publishVisitorUpdates)
+  })
   registerInspectorHandlers(runtime)
   registerRouterHandlers(runtime)
   registerTimelineHandlers(runtime, timelineValueHandles, timeline)

@@ -273,6 +273,8 @@ it('does not send a discarded batch or its resync to a new connection', async ()
 })
 
 it('restores only the selected path and notifies each panel once per affected app', async () => {
+  // Keep both siblings on one page so the request count only measures path restoration.
+  vi.spyOn(performance, 'now').mockReturnValue(0)
   const { app, instances } = createComponentTreeFixture(7, { branching: 2 })
   const rt = kit.runtime
   rt.budget.components.maxInitialDepth = 1

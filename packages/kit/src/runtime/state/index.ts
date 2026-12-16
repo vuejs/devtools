@@ -158,6 +158,8 @@ export class ComponentStateCollector {
       const record = this.registry.getComponent(componentId)
       const fields: { id: string; label: string; read: () => StateEntry }[] = []
       if (record) {
+        // Keep the first 50 entries consistent when a small page splits the preview.
+        const previewSize = !initial && (options.pageSize ?? 50) < 50 ? 50 : 0
         for (const source of createSectionSources(record.instance)) {
           const cached = new Map(
             initial?.sections
@@ -165,12 +167,15 @@ export class ComponentStateCollector {
               ?.entries.map((entry) => [entry.key, entry]),
           )
           for (const key of source.source ? safeOwnKeys(source.source) : []) {
-            if (!stringifyStateKey(key)) continue
+            const name = stringifyStateKey(key)
+            if (!name) continue
+            if (fields.length < previewSize)
+              cached.set(name, this.collectSection(source, 1, scope, 30, [key]).entries[0]!)
             fields.push({
               id: source.id,
               label: source.label,
               read: () => {
-                const entry = cached.get(stringifyStateKey(key))
+                const entry = cached.get(name)
                 if (entry) {
                   cached.delete(entry.key)
                   return entry

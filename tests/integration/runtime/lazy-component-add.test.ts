@@ -104,19 +104,24 @@ describe('components added outside the expanded tree', () => {
     tree.count.value = 30
     await nextTick()
 
-    const page = await runtime!.query({
-      type: 'components:treeChildren',
-      appId: tree.appId,
-      payload: { componentId: tree.list.id },
-    })
-    const rows = page.nodes.filter((node: ComponentTreeNodeSnapshot) => node.name === 'Row')
+    const rows: ComponentTreeNodeSnapshot[] = []
+    let cursor: string | undefined
+    do {
+      const page = await runtime!.query({
+        type: 'components:treeChildren',
+        appId: tree.appId,
+        payload: { componentId: tree.list.id, cursor },
+      })
+      rows.push(...page.nodes.filter((node) => node.name === 'Row'))
+      cursor = page.cursor
+    } while (cursor)
     expect(rows).toHaveLength(30)
     const listInstance = tree.cells[0]!.parent!.parent!
     const rowUids = (listInstance.subTree.children as Array<{ component: { uid: number } }>).map(
       (vnode) => `${tree.appId}:${vnode.component.uid}`,
     )
-    expect(rows.map((row: ComponentTreeNodeSnapshot) => row.id)).toEqual(rowUids)
-    expect(rows.every((row: ComponentTreeNodeSnapshot) => row.childCount === 1)).toBe(true)
+    expect(rows.map((row) => row.id)).toEqual(rowUids)
+    expect(rows.every((row) => row.childCount === 1)).toBe(true)
   })
 
   it('keeps inserting children of an expanded node', async () => {
