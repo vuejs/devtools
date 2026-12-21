@@ -97,13 +97,14 @@ function reorderSiblings(byId: Map<string, ComponentTreeNodeSnapshot>, order: st
 }
 
 function orderComponentTree(nodes: ComponentTreeNodeSnapshot[]): ComponentTreeNodeSnapshot[] {
-  const byId = new Map(nodes.map((node) => [node.id, node]))
+  // The kit also tracks branches expanded by other panels. Walk only from
+  // real roots after the entire batch, so a parent may follow its children.
+  // Expanding an unloaded branch later reads its current children.
   const children = new Map<string | undefined, ComponentTreeNodeSnapshot[]>()
   for (const node of nodes) {
-    const parentId = node.parentId && byId.has(node.parentId) ? node.parentId : undefined
-    const siblings = children.get(parentId) ?? []
+    const siblings = children.get(node.parentId) ?? []
     siblings.push(node)
-    children.set(parentId, siblings)
+    children.set(node.parentId, siblings)
   }
 
   const ordered: ComponentTreeNodeSnapshot[] = []
@@ -116,9 +117,6 @@ function orderComponentTree(nodes: ComponentTreeNodeSnapshot[]): ComponentTreeNo
     ordered.push(node)
     const descendants = children.get(node.id) ?? []
     for (let index = descendants.length - 1; index >= 0; index--) stack.push(descendants[index]!)
-  }
-  for (const node of nodes) {
-    if (!visited.has(node.id)) ordered.push(node)
   }
   return ordered
 }

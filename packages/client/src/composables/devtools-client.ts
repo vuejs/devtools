@@ -7,6 +7,7 @@ import type {
   CustomInspectorTreeNode,
   PluginSnapshot,
   ComponentTreePatch,
+  ComponentTreeSnapshotMessage,
   RouterRouteRecordSnapshot,
   RouterSnapshotMessage,
 } from '@vue/devtools-kit'
@@ -57,8 +58,18 @@ let explicitSelectionToken: object | undefined
 const loading = ref(false)
 const runtimeVersion = ref(0)
 let refreshVersion = 0
+const MAX_TREE_PATCH_BATCHES = 1000
+const MAX_TREE_OVERFLOWS = 3
 const invalidatedTrees = new Set<string>()
-let recoveryPatches: ComponentTreePatch[] | undefined
+let pendingTree:
+  | {
+      appId: string
+      events: DevtoolsRpcEvent[]
+      overflowed: boolean
+      removals: Map<string, number>
+    }
+  | undefined
+let treeOverflows: { appId: string; count: number } | undefined
 const lastUpdatedAt = ref<number>()
 const capabilities = ref<DevtoolsCapabilitiesMessage>({ openInEditor: false })
 const selectedApp = computed(
@@ -335,7 +346,7 @@ export function setComponentPageActive(active: boolean) {
   discardComponentStateRead()
   if (!active) {
     invalidatedTrees.clear()
-    recoveryPatches = undefined
+    pendingTree = undefined
     componentTreeLoader.cancel()
     return
   }
@@ -408,8 +419,9 @@ export function stopDevtoolsClient() {
 
 function invalidateRefresh() {
   refreshVersion++
+  treeOverflows = undefined
   invalidatedTrees.clear()
-  recoveryPatches = undefined
+  pendingTree = undefined
   loading.value = false
   connected.value = false
   explicitSelectionToken = undefined
@@ -418,7 +430,7 @@ function invalidateRefresh() {
 
 async function refreshData() {
   componentTreeLoader.cancel()
-  recoveryPatches = undefined
+  pendingTree = undefined
   const version = ++refreshVersion
   const requestedAppId = selectedAppId.value
   const isCurrent = () => version === refreshVersion && requestedAppId === selectedAppId.value
@@ -455,6 +467,9 @@ async function refreshData() {
     const appId = appSnapshot.apps.some((app) => app.id === requestedAppId)
       ? requestedAppId
       : appSnapshot.apps[0]?.id
+    // Live changes can overtake the tree, a slower inspector, or selection restoration.
+    if (componentPageActive && appId)
+      pendingTree = { appId, events: [], overflowed: false, removals: new Map() }
     const [componentSnapshot, nextRouter, inspectorSnapshot] = await Promise.all([
       componentPageActive ? queryComponentTree(client, appId) : undefined,
       fetchRouterSnapshot(client, appId),
@@ -479,10 +494,8 @@ async function refreshData() {
     // Commit one consistent snapshot; no awaited work may publish an older selection.
     apps.value = appSnapshot.apps
     selectedAppId.value = appId
-    if (componentPageActive && componentSnapshot) {
-      components.value = componentSnapshot.nodes
-      componentTreeTruncated.value = componentSnapshot.truncated === true
-      componentTreeSnapshotCount.value++
+    if (componentPageActive && componentSnapshot && !(appId && invalidatedTrees.has(appId))) {
+      commitComponentTree(componentSnapshot)
       for (const id of incompleteParents) void componentTreeLoader.expand(id)
     }
     capabilities.value = nextCapabilities
@@ -513,6 +526,7 @@ async function refreshData() {
     scheduleConnectionRetry()
   } finally {
     if (version === refreshVersion) {
+      pendingTree = undefined
       loading.value = false
       const appId = selectedAppId.value
       if (componentPageActive && appId && invalidatedTrees.has(appId))
@@ -531,13 +545,39 @@ function queryComponentTree(client: DevtoolsRpcClient, appId?: string) {
   })
 }
 
+function commitComponentTree(snapshot: ComponentTreeSnapshotMessage) {
+  // An older transport batch may arrive while a newer snapshot is waiting to commit.
+  const tree = pendingTree
+  pendingTree = undefined
+  const patches =
+    tree?.events.flatMap((event) =>
+      event.version != null && snapshot.version != null && event.version <= snapshot.version
+        ? []
+        : (event.patches ?? []),
+    ) ?? []
+  if (tree?.overflowed) {
+    for (const [id, version] of tree.removals) {
+      if (snapshot.version == null || version > snapshot.version) patches.push({ op: 'remove', id })
+    }
+  } else treeOverflows = undefined
+  components.value = patchComponentTree(snapshot.nodes, patches)
+  componentTreeTruncated.value = snapshot.truncated === true
+  componentTreeSnapshotCount.value++
+}
+
 // Backpressure can skip a render without changing the app list. Refresh only
 // this tree, replaying live patches that overtake the snapshot or its pages.
 async function refreshInvalidatedTree(client: DevtoolsRpcClient, appId: string) {
-  const patches: ComponentTreePatch[] = []
-  recoveryPatches = patches
+  const tree = {
+    appId,
+    events: [] as DevtoolsRpcEvent[],
+    overflowed: false,
+    removals: new Map<string, number>(),
+  }
+  invalidatedTrees.delete(appId)
+  pendingTree = tree
   const isCurrent = () =>
-    recoveryPatches === patches && selectedAppId.value === appId && componentPageActive
+    pendingTree === tree && selectedAppId.value === appId && componentPageActive
   componentTreeLoader.cancel()
   try {
     const snapshot = await queryComponentTree(client, appId)
@@ -550,9 +590,11 @@ async function refreshInvalidatedTree(client: DevtoolsRpcClient, appId: string) 
         ? await restoreSelectedPath(snapshot.nodes, selection, isCurrent)
         : []
     if (!isCurrent()) return
-    components.value = patchComponentTree(snapshot.nodes, patches)
-    componentTreeTruncated.value = snapshot.truncated === true
-    componentTreeSnapshotCount.value++
+    if (invalidatedTrees.has(appId)) {
+      void refreshInvalidatedTree(client, appId)
+      return
+    }
+    commitComponentTree(snapshot)
     lastUpdatedAt.value = Date.now()
     discardComponentStateRead()
     if (selectedComponent.value) void fetchComponentState(selectedComponent.value.id)
@@ -560,7 +602,7 @@ async function refreshInvalidatedTree(client: DevtoolsRpcClient, appId: string) 
   } catch (err) {
     if (isCurrent()) error.value = formatCommandError(err, 'Unable to refresh the component tree')
   } finally {
-    if (recoveryPatches === patches) recoveryPatches = undefined
+    if (pendingTree === tree) pendingTree = undefined
   }
 }
 
@@ -723,9 +765,35 @@ function attachRuntimeEvents(client: DevtoolsRpcClient) {
     handleTimelineEvent(event)
 
     if (event.type === 'components:treePatched') {
-      if (!componentPageActive) return
-      if (!event.appId || event.appId !== selectedAppId.value) return
-      if (event.patches) recoveryPatches?.push(...event.patches)
+      if (!componentPageActive || !event.appId) return
+      const tree = pendingTree
+      if (event.patches && tree?.appId === event.appId && !invalidatedTrees.has(event.appId)) {
+        // Preserve removals on both sides of the limit so a fallback snapshot
+        // cannot bring back a component that has since been unmounted.
+        for (const patch of event.patches) {
+          if (patch.op !== 'remove' && patch.op !== 'insert') continue
+          if (event.version == null) continue
+          const id = patch.op === 'insert' ? patch.node.id : patch.id
+          const previous = tree.removals.get(id)
+          // Coalesced remove/insert patches share a version, so their order breaks ties.
+          if (previous != null && previous > event.version) continue
+          if (patch.op === 'remove') tree.removals.set(id, event.version)
+          // KeepAlive can reinsert the same component after deactivation.
+          else if (previous != null) tree.removals.delete(id)
+        }
+        if (!tree.overflowed) {
+          if (tree.events.length < MAX_TREE_PATCH_BATCHES) tree.events.push(event)
+          else {
+            tree.overflowed = true
+            tree.events.length = 0
+            if (treeOverflows?.appId !== event.appId)
+              treeOverflows = { appId: event.appId, count: 0 }
+            // Stop retrying before another refresh cancels the user's expansion.
+            if (++treeOverflows.count < MAX_TREE_OVERFLOWS) invalidatedTrees.add(event.appId)
+          }
+        }
+      }
+      if (event.appId !== selectedAppId.value) return
       componentTreeLoader.observe(event.patches ?? [])
       applyComponentTreePatches(event.patches ?? [])
       lastUpdatedAt.value = Date.now()

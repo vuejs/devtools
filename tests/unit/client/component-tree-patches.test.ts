@@ -59,15 +59,29 @@ describe('component tree patch application', () => {
     expect(result.map((item) => item.id)).toEqual(['root', 'child'])
   })
 
-  it('orders very deep trees iteratively and keeps orphan nodes visible', () => {
+  it('orders deep trees iteratively without promoting an unloaded branch to a root', () => {
     const nodes = Array.from({ length: 10_000 }, (_, index) =>
       node(String(index), index ? String(index - 1) : undefined),
     )
     const result = applyComponentTreePatches(nodes, [
       { op: 'insert', node: node('orphan', 'missing') },
+      { op: 'insert', node: node('grandchild', 'orphan') },
     ])
-    expect(result.map((item) => item.id)).toEqual([...nodes.map((item) => item.id), 'orphan'])
+    expect(result.map((item) => item.id)).toEqual(nodes.map((item) => item.id))
   })
+
+  it('keeps a child whose parent arrives later in the same batch and preserves other roots', () => {
+    const result = applyComponentTreePatches(
+      [node('root')],
+      [
+        { op: 'insert', node: node('child', 'parent') },
+        { op: 'insert', node: node('parent', 'root') },
+        { op: 'insert', node: node('detached') },
+      ],
+    )
+    expect(result.map((item) => item.id)).toEqual(['root', 'parent', 'child', 'detached'])
+  })
+
   it('reorders siblings and keeps their subtrees attached', () => {
     const nodes = [
       node('root'),
