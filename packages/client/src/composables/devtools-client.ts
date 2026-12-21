@@ -284,6 +284,7 @@ export function useDevtoolsClient() {
     clearExpandedValues,
     editComponentState,
     expandComponentTreeNode,
+    isComponentTreeNodeExpanding: componentTreeLoader.isExpanding,
     cancelComponentTreeExpansion: componentTreeLoader.cancel,
     expandEntryValue,
     fetchInspectorState,
