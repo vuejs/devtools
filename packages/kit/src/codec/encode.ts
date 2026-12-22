@@ -173,7 +173,11 @@ function encodeReference(value: object, handle: ValueHandle, state: EncodeState)
       const end = Math.min(length, state.entryOffset + state.maxEntries)
       for (let index = state.entryOffset; index < end; index++) {
         const key = String(index)
-        preview.push({ key, value: encodeOwnProperty(value, key, nextState(state)) })
+        try {
+          preview.push({ key, value: encode(value[index], nextState(state)) })
+        } catch (error) {
+          preview.push({ key, value: toSerializationFailure(error) })
+        }
       }
     }
     return {

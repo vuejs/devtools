@@ -41,6 +41,18 @@ describe('encodeValue', () => {
     })
   })
 
+  it('reads array getters through the proxy get trap', () => {
+    const target = Object.defineProperty([''], 0, { get: () => 'internal' })
+    const value = new Proxy(target, {
+      get: (target, key, receiver) => (key === '0' ? 'public' : Reflect.get(target, key, receiver)),
+    })
+
+    expect(encodeValue(value)).toMatchObject({
+      kind: 'array',
+      preview: [{ key: '0', value: { kind: 'string', value: 'public' } }],
+    })
+  })
+
   it('keeps sparse array preview keys aligned with the requested offset', () => {
     const value: unknown[] = []
     value.length = 5
