@@ -105,6 +105,7 @@ it('keeps key patches before a sibling moves', async () => {
     })
     let move = false
     runtime.registry.refreshDomOrder = (child) => {
+      assert('uid' in child && 'renderKey' in child)
       if (child.uid === 1) child.renderKey = move ? 'second' : 'first'
       if (move && child.uid === 3) child.domOrder = [-2]
     }
