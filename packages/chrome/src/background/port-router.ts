@@ -107,7 +107,15 @@ export function createTabPortRouter(options: CreateTabPortRouterOptions): TabPor
       if (current?.port !== port) return
 
       ports.pages.delete(frameId)
-      if (ports.activeFrameId === frameId) deactivateFrame(ports)
+      if (ports.activeFrameId === frameId) {
+        deactivateFrame(ports)
+        // Keep the panel connected when an automatically chosen iframe disappears.
+        // The main frame and explicit selections should wait for navigation.
+        if (!frame.main) {
+          const candidate = pickFrameToActivate(ports)
+          if (candidate != null) activateFrame(ports, candidate, 'navigation')
+        }
+      }
       notifyFramesChanged(ports)
       cleanupTabIfEmpty(tabId)
     })
