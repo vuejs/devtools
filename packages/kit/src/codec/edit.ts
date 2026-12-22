@@ -74,8 +74,10 @@ function parseEditableNumber(value: string): number {
 }
 
 function parseEditableBigInt(value: string): bigint {
+  const digits = value.replace(/n$/, '')
+  if (!digits) throw new Error('Invalid bigint')
   try {
-    return BigInt(value.replace(/n$/, ''))
+    return BigInt(digits)
   } catch {
     throw new Error('Invalid bigint')
   }
