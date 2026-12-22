@@ -38,16 +38,6 @@ export function initDevTools() {
 
   const _devtoolsHook = createDevToolsHook()
 
-  if (target.__VUE_DEVTOOLS_HOOK_REPLAY__) {
-    try {
-      target.__VUE_DEVTOOLS_HOOK_REPLAY__.forEach(cb => cb(_devtoolsHook))
-      target.__VUE_DEVTOOLS_HOOK_REPLAY__ = []
-    }
-    catch (e) {
-      console.error('[vue-devtools] Error during hook replay', e)
-    }
-  }
-
   // @ts-expect-error skip type check
   // Vue2 app detection
   _devtoolsHook.once('init', (Vue) => {
@@ -147,6 +137,18 @@ export function initDevTools() {
     if (!isNuxtApp) {
       // override devtools hook directly
       Object.assign(__VUE_DEVTOOLS_GLOBAL_HOOK__, _devtoolsHook)
+    }
+  }
+
+  // replay last, the callbacks flush the events Vue buffered while the hook was
+  // missing and `emit` drops anything that has no listener yet
+  if (target.__VUE_DEVTOOLS_HOOK_REPLAY__) {
+    try {
+      target.__VUE_DEVTOOLS_HOOK_REPLAY__.forEach(cb => cb(_devtoolsHook))
+      target.__VUE_DEVTOOLS_HOOK_REPLAY__ = []
+    }
+    catch (e) {
+      console.error('[vue-devtools] Error during hook replay', e)
     }
   }
 }
