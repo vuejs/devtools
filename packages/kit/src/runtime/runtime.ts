@@ -289,7 +289,8 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         const coalesced = scheduler.schedule(
           key,
           () => processEvent(event),
-          budget.components.updateDebounceMs,
+          // Keep parent updates behind child adds even with zero debounce.
+          Math.max(ADD_DELAY_MS, budget.components.updateDebounceMs),
         )
         if (coalesced) performance.recordCoalesced()
         return

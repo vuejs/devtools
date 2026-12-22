@@ -7,24 +7,48 @@ export interface RuntimeScheduler {
   clear(): void
 }
 
+interface Lane {
+  delay: number
+  keys: Set<string>
+  timer?: ReturnType<typeof setTimeout>
+}
+
 export function createRuntimeScheduler(): RuntimeScheduler {
-  const tasks = new Map<string, () => MaybePromise<void>>()
-  let pending = false
-  let timer: ReturnType<typeof setTimeout> | undefined
+  // Keep global insertion order for flush(), but give each delay its own fixed window.
+  const tasks = new Map<string, { task: () => MaybePromise<void>; lane: Lane }>()
+  const lanes = new Map<number, Lane>()
   let running: Promise<void> | undefined
   let generation = 0
 
-  function run(): Promise<void> {
+  function openLane(delay: number): Lane {
+    const lane: Lane = { delay, keys: new Set() }
+    lanes.set(delay, lane)
+    const drain = () => void run(lane)
+    if (delay > 0) lane.timer = setTimeout(drain, delay)
+    else queueMicrotask(drain)
+    return lane
+  }
+
+  function closeLane(lane: Lane) {
+    if (lane.timer !== undefined) clearTimeout(lane.timer)
+    lanes.delete(lane.delay)
+  }
+
+  function run(lane?: Lane): Promise<void> {
+    // A queued microtask or a waiting drain may outlive its window.
+    if (lane && lanes.get(lane.delay) !== lane) return Promise.resolve()
     if (running) {
       // Drain queued work even when the in-flight batch rejects; its caller sees that error.
-      const next = () => (tasks.size ? run() : undefined)
+      const next = () => (tasks.size ? run(lane) : undefined)
       return running.then(next, next)
     }
-    pending = false
-    if (timer) clearTimeout(timer)
-    timer = undefined
-    const batch = [...tasks.values()]
-    tasks.clear()
+    const batch: (() => MaybePromise<void>)[] = []
+    for (const key of lane ? lane.keys : tasks.keys()) {
+      batch.push(tasks.get(key)!.task)
+      tasks.delete(key)
+    }
+    if (lane) closeLane(lane)
+    else for (const pending of lanes.values()) closeLane(pending)
     const batchGeneration = generation
     running = Promise.resolve()
       .then(async () => {
@@ -60,22 +84,22 @@ export function createRuntimeScheduler(): RuntimeScheduler {
 
   return {
     schedule(key, task, delayMs = 0) {
-      const coalesced = tasks.has(key)
-      tasks.set(key, task)
-      if (!pending) {
-        pending = true
-        if (delayMs > 0) timer = setTimeout(() => void run(), delayMs)
-        else queueMicrotask(() => void run())
+      const previous = tasks.get(key)?.lane
+      const delay = delayMs > 0 ? delayMs : 0
+      const lane = lanes.get(delay) ?? openLane(delay)
+      if (previous && previous !== lane) {
+        previous.keys.delete(key)
+        if (!previous.keys.size) closeLane(previous)
       }
-      return coalesced
+      lane.keys.add(key)
+      tasks.set(key, { task, lane })
+      return !!previous
     },
-    flush: run,
+    flush: () => run(),
     clear() {
       generation++
-      if (timer) clearTimeout(timer)
-      timer = undefined
+      for (const lane of lanes.values()) closeLane(lane)
       tasks.clear()
-      pending = false
     },
   }
 }
