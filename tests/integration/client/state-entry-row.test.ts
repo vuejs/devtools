@@ -20,6 +20,22 @@ import StateEntryRow from '../../../packages/client/src/components/components/St
 import { useDevtoolsClient } from '../../../packages/client/src/composables/devtools-client'
 
 describe('StateEntryRow', () => {
+  it('only offers string editing when the complete value is available', async () => {
+    const entry: StateEntry = {
+      key: 'label',
+      path: ['data', 'label'],
+      editable: true,
+      value: { kind: 'string', value: 'hel', truncated: true, length: 5 },
+    }
+    const wrapper = mountStateEntry(entry)
+    const edit = '[aria-label="Edit state value"]'
+    expect(wrapper.find(edit).exists()).toBe(false)
+
+    await wrapper.setProps({ entry: { ...entry, value: { kind: 'string', value: 'hello' } } })
+    expect(wrapper.find(edit).exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it.each([
     ['Object', { kind: 'object', name: 'Object', entries: 0, preview: [], handle: 'empty-object' }],
     ['Array', { kind: 'array', length: 0, preview: [], handle: 'empty-array' }],
