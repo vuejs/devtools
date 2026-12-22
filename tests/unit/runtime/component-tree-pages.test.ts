@@ -49,6 +49,34 @@ async function firstPage() {
   return { componentId, page }
 }
 
+it('resolves hydrated Fragment roots linearly and keeps the host in each DOM path', () => {
+  const count = 128
+  const { app, instances } = createComponentTreeFixture(count + 1, { branching: count })
+  const host = document.createElement('main').appendChild(document.createElement('section'))
+  const anchor = host.appendChild(document.createComment('['))
+  Object.assign(instances[0]!.subTree, { el: anchor })
+  let reads = 0
+  for (const child of instances.slice(1)) {
+    const el = host.appendChild(document.createElement('article'))
+    Object.defineProperty(child.subTree, 'el', {
+      get() {
+        reads++
+        return el
+      },
+    })
+  }
+  host.append(document.createComment(']'))
+  runtime = createDevtoolsRuntime()
+  runtime.dispatch({ type: 'app:init', app, version: '3.5.0', vueTypes: {}, time: 1 })
+
+  reads = 0
+  const { nodes } = runtime.components.snapshot()
+  expect(nodes.slice(1).map((node) => node.domOrder)).toEqual(
+    Array.from({ length: count }, (_, i) => [0, i + 1]),
+  )
+  expect(reads).toBeLessThan(count * 10)
+})
+
 describe('bounded component expansion', () => {
   it('keeps unloaded siblings expandable after a revealed child unmounts', async () => {
     const fixture = setup(10)
