@@ -51,6 +51,14 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
       return result
     },
     async [DEVTOOLS_RPC_COMMAND](this: object, command) {
+      if (command.type === 'components:editState') {
+        const payload = command.payload as
+          | { value?: unknown; valueIsNegativeZero?: boolean }
+          | undefined
+        if (payload?.value === 0 && payload.valueIsNegativeZero === true) {
+          return runtime.commandCustom({ ...command, payload: { ...payload, value: -0 } })
+        }
+      }
       if (command.type !== 'timeline:setPageOpen') return runtime.commandCustom(command)
       const clientId = readString(command.payload, 'clientId')
       if (!clientId) return runtime.commandCustom(command)
