@@ -86,12 +86,12 @@ export interface WalkedComponentChild {
 export class ComponentDomOrderCache {
   private parents = new WeakMap<Element, { indices: Map<Node, number>; validPrefix: number }>()
   private observer?: MutationObserver
-  private vaporRoots?: WeakMap<InstanceRef, Set<Element>>
+  private parentRoots?: WeakMap<InstanceRef, Set<Element>>
 
-  // A Vapor v-for can expose every row as a root of the same parent. Resolve
+  // Hydrated Fragments, Teleports and Vapor lists can expose many roots. Resolve
   // those roots once per synchronous walk, never across pages or hook calls.
-  getVaporRoots(parent: InstanceRef): Set<Element> {
-    const roots = (this.vaporRoots ??= new WeakMap())
+  getParentRoots(parent: InstanceRef): Set<Element> {
+    const roots = (this.parentRoots ??= new WeakMap())
     let elements = roots.get(parent)
     if (!elements) {
       elements = new Set(getRootNodesFromInstance(parent).map(toElement).filter(isElement))
@@ -120,13 +120,13 @@ export class ComponentDomOrderCache {
   }
 
   preparePage(): void {
-    this.vaporRoots = undefined
+    this.parentRoots = undefined
     if (this.observer) this.invalidate(this.observer.takeRecords())
     else this.parents = new WeakMap()
   }
 
   dispose(): void {
-    this.vaporRoots = undefined
+    this.parentRoots = undefined
     this.observer?.disconnect()
     this.parents = new WeakMap()
   }
@@ -811,21 +811,14 @@ function readComponentTags(
 
 function readComponentDomOrder(
   instance: object,
-  cache?: ComponentDomOrderCache,
+  cache: ComponentDomOrderCache,
 ): number[] | undefined {
   const firstNode = getRootNodesFromInstance(instance).find(isInspectableNode)
   const firstElement = toElement(firstNode)
   if (!firstElement?.parentElement) return [-1]
 
   const parentInstance = readObjectProperty(instance, 'parent')
-  const roots =
-    cache && parentInstance && isVaporInstance(parentInstance)
-      ? cache.getVaporRoots(parentInstance)
-      : undefined
-  const parentRootElements =
-    parentInstance && !roots
-      ? getRootNodesFromInstance(parentInstance).map(toElement).filter(isElement)
-      : []
+  const roots = parentInstance && cache.getParentRoots(parentInstance)
   const indexList: number[] = []
   let element: Element | null = firstElement
 
@@ -833,18 +826,9 @@ function readComponentDomOrder(
     const parentElement: Element | null = element.parentElement
     if (!parentElement) break
 
-    indexList.push(
-      cache
-        ? cache.indexOf(parentElement, element)
-        : Array.from(parentElement.childNodes).indexOf(element),
-    )
+    indexList.push(cache.indexOf(parentElement, element))
     element = parentElement
-  } while (
-    element?.parentElement &&
-    (roots
-      ? roots.size > 0 && !roots.has(element)
-      : parentRootElements.length > 0 && !parentRootElements.includes(element))
-  )
+  } while (element.parentElement && roots?.size && !roots.has(element))
 
   return indexList.reverse()
 }
