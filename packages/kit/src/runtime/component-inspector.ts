@@ -492,6 +492,20 @@ function getInstanceBounds(instance: InstanceRef): ComponentBounds | undefined {
   }
 }
 
+export function getFirstInspectableRootNode(
+  instance: InstanceRef,
+  seen = new Set<object>(),
+): Node | undefined {
+  if (seen.has(instance)) return
+  seen.add(instance)
+
+  if (isVaporInstance(instance))
+    return getFirstRootNodeFromBlock(readUnknownProperty(instance, 'block'), seen)
+
+  const subtree = readObjectProperty(instance, 'subTree') ?? readObjectProperty(instance, 'vnode')
+  return subtree ? getFirstRootNodeFromVNode(subtree, seen) : undefined
+}
+
 export function getRootNodesFromInstance(instance: InstanceRef, seen = new Set<object>()): Node[] {
   if (seen.has(instance)) return []
   seen.add(instance)
@@ -504,10 +518,50 @@ export function getRootNodesFromInstance(instance: InstanceRef, seen = new Set<o
 }
 
 function getInspectableRootNode(instance: InstanceRef): Element | undefined {
-  for (const node of getRootNodesFromInstance(instance)) {
-    if (node.nodeType === Node.ELEMENT_NODE) return node as Element
-    if (node.nodeType === Node.TEXT_NODE && node.parentElement) return node.parentElement
+  const node = getFirstInspectableRootNode(instance)
+  if (!node) return
+  if (node.nodeType === Node.ELEMENT_NODE) return node as Element
+  if (node.nodeType === Node.TEXT_NODE && node.parentElement) return node.parentElement
+}
+
+function getFirstRootNodeFromVNode(vnode: object, seen: Set<object>): Node | undefined {
+  if (seen.has(vnode)) return
+  seen.add(vnode)
+
+  const component = readObjectProperty(vnode, 'component')
+  if (component) return getFirstInspectableRootNode(component, seen)
+
+  const suspense = readObjectProperty(vnode, 'suspense')
+  const activeBranch = suspense ? readObjectProperty(suspense, 'activeBranch') : undefined
+  if (activeBranch) return getFirstRootNodeFromVNode(activeBranch, seen)
+
+  const el = readUnknownProperty(vnode, 'el')
+  if (isNode(el) && isVisibleRootNode(el)) return el
+
+  const children = readUnknownProperty(vnode, 'children')
+  if (!Array.isArray(children)) return isNode(el) && isVisibleRootNode(el) ? el : undefined
+
+  for (const child of children) {
+    if (!isObject(child)) continue
+    const found = getFirstRootNodeFromVNode(child, seen)
+    if (found) return found
   }
+}
+
+function getFirstRootNodeFromBlock(block: unknown, seen: Set<object>): Node | undefined {
+  if (isNode(block)) return isVisibleRootNode(block) && !isEmptyText(block) ? block : undefined
+  if (Array.isArray(block)) {
+    for (const child of block) {
+      const found = getFirstRootNodeFromBlock(child, seen)
+      if (found) return found
+    }
+    return
+  }
+  if (isVaporInstance(block)) return getFirstInspectableRootNode(block as InstanceRef, seen)
+  if (!isVaporFragment(block)) return
+  if (isInteropFragment(block))
+    return block.vnode ? getFirstRootNodeFromVNode(block.vnode, seen) : undefined
+  return getFirstRootNodeFromBlock(block.nodes, seen)
 }
 
 function getRootNodesFromVNode(vnode: object, seen: Set<object>): Node[] {
