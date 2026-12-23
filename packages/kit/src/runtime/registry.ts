@@ -70,6 +70,8 @@ interface ComponentRecordOverrides {
   inactive?: boolean
   tags?: ComponentTreeNodeTag[]
   domOrder?: number[]
+  /** Skip DOM-order traversal when updating an already-positioned component. */
+  reuseDomOrder?: boolean
   consoleId?: number
   autoOpen?: boolean
 }
@@ -205,7 +207,16 @@ export class RuntimeRegistry {
           ),
         )
       case 'component:update':
-        return this.ensureComponent(event.appId, event.instance, event.parent, event.time)
+        return this.ensureComponent(
+          event.appId,
+          event.instance,
+          event.parent,
+          event.time,
+          undefined,
+          {
+            reuseDomOrder: true,
+          },
+        )
       case 'component:remove':
         return this.removeComponent(event.appId, event.instanceId, event.instance)
     }
@@ -275,10 +286,6 @@ export class RuntimeRegistry {
     const app = this.apps.get(appId)
     if (!app) return
 
-    const domOrder =
-      overrides.domOrder ??
-      readComponentDomOrder(instance, domOrderCache ?? this.getEventDomOrder())
-
     const parentId = parent ? this.getComponentId(parent) : undefined
     const id =
       this.getComponentId(instance) ??
@@ -288,6 +295,22 @@ export class RuntimeRegistry {
     const existing = app.components.get(id)
     // A superseded walk may finish for its caller but must not rewind live records.
     if (overrides.isDetached && existing) return existing
+
+    // Ordinary `component:update` renders do not move the component among its siblings;
+    // keyed reorders and conditional branch swaps update the parent, whose
+    // `refreshChildOrder` refreshes children with a shared cache. Recompute only when
+    // the previous position was a placeholder (`[-1]`) or missing.
+    const canReuseDomOrder =
+      overrides.reuseDomOrder === true &&
+      existing?.domOrder != null &&
+      existing.domOrder[0] !== -1 &&
+      existing.parentId === parentId
+    const domOrder =
+      overrides.domOrder ??
+      (canReuseDomOrder
+        ? existing.domOrder
+        : readComponentDomOrder(instance, domOrderCache ?? this.getEventDomOrder()))
+
     if (existing) {
       existing.parentId = parentId
       existing.name = readComponentName(instance)
