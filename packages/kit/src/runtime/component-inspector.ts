@@ -34,9 +34,19 @@ const NAME_ID = '__vue-devtools-component-inspector__name__'
 const SIZE_ID = '__vue-devtools-component-inspector__size__'
 const INSPECT_DOM_TARGET = '__VUE_DEVTOOLS_INSPECT_DOM_TARGET__'
 const MAX_EXPOSED_INSTANCES = 5
+const MAX_BOUNDS_NODES = 128
+
+interface CachedOverlayElements {
+  document: Document
+  overlay: HTMLElement
+  card: HTMLSpanElement
+  name: HTMLSpanElement
+  size: HTMLElement
+}
 
 let activeInspection: ActiveInspection | undefined
 let dockController: ComponentInspectorDockController | undefined
+let cachedOverlay: CachedOverlayElements | undefined
 const exposedInstances: InstanceRef[] = []
 
 export function setComponentInspectorDockController(
@@ -60,6 +70,22 @@ export function inspectComponentInPage(
   return new Promise((resolve) => {
     let restoreDockPanel: (() => Promise<void>) | undefined
     let settled = false
+    let frameResetScheduled = false
+    let lastFrameTarget: EventTarget | null = null
+    let lastFrameRecord: ComponentRecord | undefined
+
+    function scheduleFrameReset() {
+      if (frameResetScheduled) return
+      frameResetScheduled = true
+      const reset = () => {
+        frameResetScheduled = false
+        lastFrameTarget = null
+        lastFrameRecord = undefined
+      }
+      if (typeof inspectedWindow.requestAnimationFrame === 'function')
+        inspectedWindow.requestAnimationFrame(reset)
+      else setTimeout(reset, 0)
+    }
 
     async function finish(result?: ComponentInspectionResult) {
       if (settled) return
@@ -80,12 +106,24 @@ export function inspectComponentInPage(
     }
 
     function onMouseOver(event: MouseEvent) {
+      if (frameResetScheduled && event.target != null && event.target === lastFrameTarget) return
       const record = findComponentRecord(runtime, vaporNodes, event)
+      lastFrameTarget = event.target
       if (!record) {
+        lastFrameRecord = undefined
         removeOverlay(inspectedDocument)
+        scheduleFrameReset()
         return
       }
+      if (
+        frameResetScheduled &&
+        record === lastFrameRecord &&
+        hasConnectedOverlay(inspectedDocument)
+      )
+        return
+      lastFrameRecord = record
       highlightComponent(inspectedDocument, record)
+      scheduleFrameReset()
     }
 
     function onClick(event: MouseEvent) {
@@ -386,10 +424,7 @@ function highlightComponent(document: Document, record: ComponentRecord): boolea
   const bounds = getInstanceBounds(record.instance)
   if (!bounds || (!bounds.width && !bounds.height)) return false
 
-  const overlay = getOrCreateOverlay(document)
-  const card = document.getElementById(CARD_ID)
-  const name = document.getElementById(NAME_ID)
-  const size = document.getElementById(SIZE_ID)
+  const { overlay, card, name, size } = getOrCreateOverlay(document)
 
   Object.assign(overlay.style, {
     display: 'block',
@@ -410,9 +445,29 @@ function highlightComponent(document: Document, record: ComponentRecord): boolea
   return true
 }
 
-function getOrCreateOverlay(document: Document): HTMLElement {
+function hasConnectedOverlay(document: Document): boolean {
+  return !!(
+    cachedOverlay &&
+    cachedOverlay.document === document &&
+    cachedOverlay.overlay.isConnected
+  )
+}
+
+function getOrCreateOverlay(document: Document): CachedOverlayElements {
+  if (hasConnectedOverlay(document)) return cachedOverlay!
+
   const current = document.getElementById(OVERLAY_ID)
-  if (current) return current
+  if (current) {
+    const elements: CachedOverlayElements = {
+      document,
+      overlay: current,
+      card: document.getElementById(CARD_ID) as HTMLSpanElement,
+      name: document.getElementById(NAME_ID) as HTMLSpanElement,
+      size: document.getElementById(SIZE_ID) as HTMLElement,
+    }
+    cachedOverlay = elements
+    return elements
+  }
 
   const overlay = document.createElement('div')
   overlay.id = OVERLAY_ID
@@ -465,24 +520,62 @@ function getOrCreateOverlay(document: Document): HTMLElement {
   overlay.append(card)
   document.body.append(overlay)
 
-  return overlay
+  const elements: CachedOverlayElements = { document, overlay, card, name, size }
+  cachedOverlay = elements
+  return elements
 }
 
 function removeOverlay(document: Document) {
+  if (cachedOverlay?.document === document) {
+    cachedOverlay.overlay.remove()
+    cachedOverlay = undefined
+    return
+  }
   document.getElementById(OVERLAY_ID)?.remove()
 }
 
 function getInstanceBounds(instance: InstanceRef): ComponentBounds | undefined {
-  const rects = getRootNodesFromInstance(instance)
-    .map(getNodeRect)
-    .filter((rect): rect is ComponentBounds => !!rect)
+  const nodes = getRootNodesFromInstance(instance)
+  if (!nodes.length) return
 
-  if (!rects.length) return
+  let left = Number.POSITIVE_INFINITY
+  let top = Number.POSITIVE_INFINITY
+  let right = Number.NEGATIVE_INFINITY
+  let bottom = Number.NEGATIVE_INFINITY
+  let found = false
 
-  const left = Math.min(...rects.map((rect) => rect.left))
-  const top = Math.min(...rects.map((rect) => rect.top))
-  const right = Math.max(...rects.map((rect) => rect.left + rect.width))
-  const bottom = Math.max(...rects.map((rect) => rect.top + rect.height))
+  const count = nodes.length
+  if (count <= MAX_BOUNDS_NODES) {
+    for (let i = 0; i < count; i++) {
+      const rect = getNodeRect(nodes[i]!)
+      if (!rect) continue
+      found = true
+      if (rect.left < left) left = rect.left
+      if (rect.top < top) top = rect.top
+      const rectRight = rect.left + rect.width
+      const rectBottom = rect.top + rect.height
+      if (rectRight > right) right = rectRight
+      if (rectBottom > bottom) bottom = rectBottom
+    }
+  } else {
+    // Sample evenly including first and last nodes so huge Fragments stay O(1)
+    // and never blow the call stack or trigger thousands of layout reads.
+    const lastIndex = count - 1
+    for (let sample = 0; sample < MAX_BOUNDS_NODES; sample++) {
+      const index = Math.floor((sample * lastIndex) / (MAX_BOUNDS_NODES - 1))
+      const rect = getNodeRect(nodes[index]!)
+      if (!rect) continue
+      found = true
+      if (rect.left < left) left = rect.left
+      if (rect.top < top) top = rect.top
+      const rectRight = rect.left + rect.width
+      const rectBottom = rect.top + rect.height
+      if (rectRight > right) right = rectRight
+      if (rectBottom > bottom) bottom = rectBottom
+    }
+  }
+
+  if (!found) return
 
   return {
     left,
