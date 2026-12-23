@@ -10,6 +10,7 @@ import {
 
 describe('component update highlight', () => {
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.useRealTimers()
     document.getElementById(UPDATE_FLASH_CONTAINER_ID)?.remove()
   })
@@ -71,6 +72,38 @@ describe('component update highlight', () => {
 
     const container = document.getElementById(UPDATE_FLASH_CONTAINER_ID)
     expect(container?.childElementCount).toBe(UPDATE_FLASH_CAP)
+    runtime.dispose()
+  })
+
+  it('reads all 32 bounds before the first DOM write', async () => {
+    const { runtime, instances } = createHighlightedFixture(UPDATE_FLASH_CAP)
+    await runtime.query({ appId: 'app:0', type: 'components:treeSnapshot' })
+    await runtime.command({ type: 'components:setHighlightUpdates', payload: { enabled: true } })
+    const reads = instances.map((instance) => {
+      const el = attachBounds(instance, { left: 0, top: 0, width: 10, height: 10 })
+      return vi.spyOn(el, 'getBoundingClientRect')
+    })
+    const append = vi.spyOn(Element.prototype, 'append')
+    const appendChild = vi.spyOn(Element.prototype, 'appendChild')
+    for (const instance of instances) emitPerf(runtime, instance, 'patch', 1, 2)
+    await flushFrames()
+
+    const writes = [...append.mock.invocationCallOrder, ...appendChild.mock.invocationCallOrder]
+    expect(writes.length).toBeGreaterThan(0)
+    const orders = reads.flatMap((read) => read.mock.invocationCallOrder)
+    expect(orders).toHaveLength(UPDATE_FLASH_CAP)
+    expect(Math.max(...orders)).toBeLessThan(Math.min(...writes))
+    runtime.dispose()
+  })
+
+  it('flashes a component only once per frame across repeated updates', async () => {
+    const { runtime, instance } = createHighlightedFixture()
+    attachBounds(instance, { left: 0, top: 0, width: 20, height: 20 })
+    await runtime.command({ type: 'components:setHighlightUpdates', payload: { enabled: true } })
+    for (let i = 0; i < 3; i++) emitPerf(runtime, instance, 'patch', i, i + 1)
+    await flushFrames()
+
+    expect(document.getElementById(UPDATE_FLASH_CONTAINER_ID)?.childElementCount).toBe(1)
     runtime.dispose()
   })
 
@@ -192,6 +225,7 @@ function attachBounds(
     }) as DOMRect
   instance.subTree = { el }
   document.body.append(el)
+  return el
 }
 
 async function flushFrames() {

@@ -41,7 +41,7 @@ export function createComponentUpdateHighlight(
   let enabled = false
   // Keyed by instance: components in collapsed subtrees have no ID until they update.
   let pendingStarts = new WeakMap<object, Map<string, number>>()
-  const pendingFlashes: ComponentRecord[] = []
+  const pendingFlashes = new Set<ComponentRecord>()
   const hideTimers = new Set<ReturnType<typeof setTimeout>>()
   let flushScheduled = false
   let disposed = false
@@ -102,8 +102,10 @@ export function createComponentUpdateHighlight(
 
   function enqueueFlash(record: ComponentRecord) {
     if (isComponentInspectionActive()) return
-    if (pendingFlashes.length >= UPDATE_FLASH_CAP) pendingFlashes.shift()
-    pendingFlashes.push(record)
+    pendingFlashes.delete(record)
+    pendingFlashes.add(record)
+    if (pendingFlashes.size > UPDATE_FLASH_CAP)
+      pendingFlashes.delete(pendingFlashes.values().next().value!)
     if (flushScheduled) return
     flushScheduled = true
     scheduleFrame(() => {
@@ -114,18 +116,23 @@ export function createComponentUpdateHighlight(
 
   function flushFlashes() {
     if (!enabled || disposed || typeof document === 'undefined') {
-      pendingFlashes.length = 0
+      pendingFlashes.clear()
       return
     }
 
-    const records = pendingFlashes.splice(0, pendingFlashes.length)
-    const container = getOrCreateFlashContainer(document)
-    if (!container) return
-
+    const records = [...pendingFlashes]
+    pendingFlashes.clear()
+    const boxes = []
     for (const record of records) {
       const bounds = getComponentRecordBounds(record)
-      if (!bounds || (!bounds.width && !bounds.height)) continue
+      if (bounds && (bounds.width || bounds.height)) boxes.push(bounds)
+    }
+    if (!boxes.length) return
 
+    const container = getOrCreateFlashContainer(document)
+    if (!container) return
+    const fragment = document.createDocumentFragment()
+    for (const bounds of boxes) {
       const rect = document.createElement('div')
       Object.assign(rect.style, {
         position: 'fixed',
@@ -139,7 +146,7 @@ export function createComponentUpdateHighlight(
         pointerEvents: 'none',
         boxSizing: 'border-box',
       } satisfies Partial<CSSStyleDeclaration>)
-      container.append(rect)
+      fragment.append(rect)
 
       const timer = setTimeout(() => {
         hideTimers.delete(timer)
@@ -148,10 +155,11 @@ export function createComponentUpdateHighlight(
       }, UPDATE_FLASH_MS)
       hideTimers.add(timer)
     }
+    container.append(fragment)
   }
 
   function clearFlash() {
-    pendingFlashes.length = 0
+    pendingFlashes.clear()
     for (const timer of hideTimers) clearTimeout(timer)
     hideTimers.clear()
     if (typeof document !== 'undefined')
