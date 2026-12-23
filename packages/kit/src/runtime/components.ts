@@ -5,7 +5,7 @@ import {
   type VisitorNode,
   type Checkpoint,
 } from './visitor-tree'
-import { measureRuntimeMessageBytes } from '../rpc/event-buffer'
+import { markRuntimeMessageWithinBudget, measureRuntimeMessageBytes } from '../rpc/event-buffer'
 import type { ComponentTreePatch, ComponentTreePageMessage } from '../protocol'
 import type { AppId, ComponentId, InstanceRef, RuntimeEvent } from './types'
 import type { RuntimeBudget } from './budget'
@@ -314,12 +314,10 @@ export class ComponentTreeStore {
       if (!exceeded || maxDepth === 0) {
         const snapshot = this.materializeSnapshot(app.id, records, maxDepth)
         if (maxDepth < this.budget.maxInitialDepth) snapshot.truncated = true
-        if (
-          !Number.isFinite(maxMessageBytes) ||
-          measureRuntimeMessageBytes(snapshot) <= maxMessageBytes ||
-          maxDepth === 0
-        )
-          return snapshot
+        if (!Number.isFinite(maxMessageBytes)) return snapshot
+        if (measureRuntimeMessageBytes(snapshot) <= maxMessageBytes)
+          return markRuntimeMessageWithinBudget(snapshot, maxMessageBytes)
+        if (maxDepth === 0) return snapshot
       }
       // DFS may overflow at a shallow sibling after visiting a deeper branch.
       maxDepth = Math.max(0, deepestVisited - 1)
@@ -991,9 +989,12 @@ export class ComponentTreeStore {
     expansion.page++
     if (expansion.index >= expansion.children.length) {
       this.deleteExpansion(id)
-      return { nodes }
+      return markRuntimeMessageWithinBudget({ nodes }, maxMessageBytes)
     }
-    return { nodes, cursor: `${id}:${expansion.page}` }
+    return markRuntimeMessageWithinBudget(
+      { nodes, cursor: `${id}:${expansion.page}` },
+      maxMessageBytes,
+    )
   }
 
   private async readVisitedPage(
@@ -1049,9 +1050,12 @@ export class ComponentTreeStore {
     }
     if (expansion.index >= expansion.children.length) {
       this.deleteExpansion(id)
-      return { nodes }
+      return markRuntimeMessageWithinBudget({ nodes }, maxMessageBytes)
     }
-    return { nodes, cursor: `${id}:${expansion.page}` }
+    return markRuntimeMessageWithinBudget(
+      { nodes, cursor: `${id}:${expansion.page}` },
+      maxMessageBytes,
+    )
   }
 
   cancelChildrenPage(appId: AppId, cursor: string): void {
