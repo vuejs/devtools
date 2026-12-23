@@ -46,7 +46,7 @@ const componentTreeTruncated = ref(false)
 const componentTreeSnapshotCount = ref(0)
 const inspectors = shallowRef<CustomInspectorSnapshot[]>([])
 const plugins = shallowRef<PluginSnapshot[]>([])
-const routerSnapshot = ref<RouterSnapshotMessage>(emptyRouterSnapshot)
+const routerSnapshot = shallowRef<RouterSnapshotMessage>(emptyRouterSnapshot)
 const componentRoutePath = computed(
   () =>
     routerSnapshot.value.currentRoute?.path ?? routerSnapshot.value.currentRoute?.fullPath ?? '/',
@@ -75,8 +75,13 @@ const capabilities = ref<DevtoolsCapabilitiesMessage>({ openInEditor: false })
 const selectedApp = computed(
   () => apps.value.find((app) => app.id === selectedAppId.value) ?? apps.value[0],
 )
+const componentsById = computed(() => {
+  const map = new Map<string, ComponentSnapshot>()
+  for (const component of components.value) map.set(component.id, component)
+  return map
+})
 const selectedComponent = computed(() =>
-  components.value.find((component) => component.id === selectedComponentId.value),
+  selectedComponentId.value ? componentsById.value.get(selectedComponentId.value) : undefined,
 )
 const pageCount = computed(() => {
   if (!apps.value.length) return 0
@@ -145,7 +150,7 @@ const componentInspecting = ref(false)
 const componentTreeLoader = createComponentTreeLoader({
   getClient: getRpcClient,
   getAppId: () => selectedAppId.value,
-  getParentId: (id) => components.value.find((node) => node.id === id)?.parentId,
+  getParentId: (id) => componentsById.value.get(id)?.parentId,
   apply: applyComponentTreePatches,
   onError: (err) => {
     error.value = formatCommandError(err, 'Unable to expand component tree node')
@@ -194,7 +199,7 @@ watch(
 )
 
 watch(components, (nodes) => {
-  if (!nodes.some((component) => component.id === selectedComponentId.value)) {
+  if (!selectedComponentId.value || !componentsById.value.has(selectedComponentId.value)) {
     explicitSelectionToken = undefined
     selectedComponentId.value = nodes[0]?.id
   }
@@ -392,7 +397,7 @@ export function useComponentTreeSearch(filter: Ref<string>, favorites?: Ref<Read
         }
         for (const id of parents) {
           if (stale) return
-          if (!components.value.some((node) => node.id === id)) continue
+          if (!componentsById.value.has(id)) continue
           await componentTreeLoader.expand(id)
         }
       }, 150)
@@ -740,6 +745,18 @@ function resetFrameScopedState() {
   resetTimeline()
 }
 
+let refreshScheduled = false
+
+function scheduleRefreshData() {
+  if (refreshScheduled) return
+  refreshScheduled = true
+  queueMicrotask(() => {
+    refreshScheduled = false
+    if (!connected.value || !runtimeEventsReady) return
+    void refreshData()
+  })
+}
+
 function attachRuntimeEvents(client: DevtoolsRpcClient) {
   listenRuntimeEvents(client, (event) => {
     if (event.type === 'components:treeInvalidated') {
@@ -813,12 +830,12 @@ function attachRuntimeEvents(client: DevtoolsRpcClient) {
     }
 
     if (event.type === 'apps:changed') {
-      void refreshData()
+      scheduleRefreshData()
       return
     }
 
     if (event.type === 'plugin:setup' || event.type === 'inspectors:changed') {
-      void refreshData()
+      scheduleRefreshData()
       return
     }
 

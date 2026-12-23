@@ -7,7 +7,7 @@ import type {
 } from '@vue/devtools-kit'
 import type { DevtoolsRpcClient } from '@vue/devtools-kit/client'
 import type { Ref } from 'vue'
-import { ref, watch } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 
 type CustomEncodedValue = Extract<EncodedValue, { kind: 'custom' }>
 const DEFAULT_STATE_SHOW_MORE_SIZE = 30
@@ -33,11 +33,11 @@ export function createDevtoolsState(options: DevtoolsStateOptions) {
     error,
     assertCommandSucceeded,
   } = options
-  const componentState = ref<ComponentStateSnapshotMessage>()
+  const componentState = shallowRef<ComponentStateSnapshotMessage>()
   const componentStateLoading = ref(false)
   const componentStateMaxEntries = ref<number>()
-  const expandedValues = ref<Record<string, EncodedValue>>({})
-  const inspectorInvalidations = ref<
+  const expandedValues = shallowRef<Record<string, EncodedValue>>({})
+  const inspectorInvalidations = shallowRef<
     Record<string, { tree: number; state: number; nodeId?: string }>
   >({})
   let expandedValuesVersion = 0
