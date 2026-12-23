@@ -15,9 +15,6 @@ export interface InstalledDevtoolsHook {
 
 const DEFAULT_TARGET = globalThis as DevtoolsHookTarget
 
-// Hook events whose runtime counterparts are processed while collection is inactive.
-const COLLECTED_WHILE_INACTIVE = new Set(['app:init', 'app:unmount', 'devtools-plugin:setup'])
-
 export function createDevtoolsGlobalHook(): DevtoolsGlobalHook {
   return {
     id: 'vue-devtools-next',
@@ -62,48 +59,93 @@ export function installDevtoolsHook(options: InstallDevtoolsHookOptions): Instal
     target.__VUE_DEVTOOLS_HOOK ?? target.__VUE_DEVTOOLS_HOOK__ ?? createDevtoolsHookableBridge()
   const disposers: Array<() => void> = []
 
-  const eventNames = [
-    'app:init',
-    'app:unmount',
-    'component:added',
-    'component:updated',
-    'component:removed',
-    'component:emit',
-    'perf:start',
-    'perf:end',
-    'devtools-plugin:setup',
-  ]
+  const runtime = options.runtime
 
-  for (const eventName of eventNames) {
-    const collectedWhileInactive = COLLECTED_WHILE_INACTIVE.has(eventName)
-    const componentChange =
-      eventName === 'component:added' ||
-      eventName === 'component:updated' ||
-      eventName === 'component:removed'
-    disposers.push(
-      hook.on(eventName, (...payload: unknown[]) => {
-        trackVaporChild(options.runtime, eventName, payload)
-        // The runtime drops these while no client is attached. Skip building the event
-        // so every render of an app with DevTools closed stays close to a bare hook.
-        if (
-          !collectedWhileInactive &&
-          !options.runtime.isCollectionActive() &&
-          !(componentChange && options.runtime.isCollectionPaused())
-        ) {
-          options.runtime.performance.recordReceived()
-          options.runtime.performance.recordDropped()
+  const recordInactiveDrop = () => {
+    runtime.performance.recordReceived()
+    runtime.performance.recordDropped()
+  }
+
+  const dispatchNormalized = (eventName: string, payload: unknown[]) => {
+    const event = normalizeHookEvent(runtime.registry, eventName, payload)
+    if (event) runtime.dispatch(event)
+  }
+
+  disposers.push(
+    hook.on('app:init', (app: unknown, version: unknown, vueTypes: unknown) => {
+      dispatchNormalized('app:init', [app, version, vueTypes])
+    }),
+    hook.on('app:unmount', (app: unknown) => {
+      dispatchNormalized('app:unmount', [app])
+    }),
+    hook.on('devtools-plugin:setup', (descriptor: unknown, setup: unknown) => {
+      dispatchNormalized('devtools-plugin:setup', [descriptor, setup])
+    }),
+    hook.on(
+      'component:added',
+      (app: unknown, uid: unknown, parentUid: unknown, instance: unknown) => {
+        if (instance && typeof instance === 'object') runtime.registry.trackVaporChild(instance)
+        if (!runtime.isCollectionActive() && !runtime.isCollectionPaused()) {
+          recordInactiveDrop()
           return
         }
-        if (
-          (eventName === 'perf:start' || eventName === 'perf:end') &&
-          !options.runtime.isPerfEventUsed(eventName, payload[2], payload[3] as string)
-        )
+        dispatchNormalized('component:added', [app, uid, parentUid, instance])
+      },
+    ),
+    hook.on(
+      'component:updated',
+      (app: unknown, uid: unknown, parentUid: unknown, instance: unknown) => {
+        if (!runtime.isCollectionActive() && !runtime.isCollectionPaused()) {
+          recordInactiveDrop()
           return
-        const event = normalizeHookEvent(options.runtime.registry, eventName, payload)
-        if (event) options.runtime.dispatch(event)
-      }),
-    )
-  }
+        }
+        dispatchNormalized('component:updated', [app, uid, parentUid, instance])
+      },
+    ),
+    hook.on(
+      'component:removed',
+      (app: unknown, uid: unknown, parentUid: unknown, instance: unknown) => {
+        if (instance && typeof instance === 'object') runtime.registry.untrackVaporChild(instance)
+        if (!runtime.isCollectionActive() && !runtime.isCollectionPaused()) {
+          recordInactiveDrop()
+          return
+        }
+        dispatchNormalized('component:removed', [app, uid, parentUid, instance])
+      },
+    ),
+    hook.on(
+      'component:emit',
+      (app: unknown, instance: unknown, emittedEvent: unknown, args: unknown) => {
+        if (!runtime.isCollectionActive()) {
+          recordInactiveDrop()
+          return
+        }
+        dispatchNormalized('component:emit', [app, instance, emittedEvent, args])
+      },
+    ),
+    hook.on(
+      'perf:start',
+      (app: unknown, uid: unknown, instance: unknown, phase: unknown, timestamp: unknown) => {
+        if (!runtime.isCollectionActive()) {
+          recordInactiveDrop()
+          return
+        }
+        if (!runtime.isPerfEventUsed('perf:start', instance, phase as string)) return
+        dispatchNormalized('perf:start', [app, uid, instance, phase, timestamp])
+      },
+    ),
+    hook.on(
+      'perf:end',
+      (app: unknown, uid: unknown, instance: unknown, phase: unknown, timestamp: unknown) => {
+        if (!runtime.isCollectionActive()) {
+          recordInactiveDrop()
+          return
+        }
+        if (!runtime.isPerfEventUsed('perf:end', instance, phase as string)) return
+        dispatchNormalized('perf:end', [app, uid, instance, phase, timestamp])
+      },
+    ),
+  )
 
   disposers.push(
     hookableBridge.hook('devtools-plugin:setup', (descriptor: unknown, setup: unknown) => {
@@ -130,17 +172,6 @@ export function installDevtoolsHook(options: InstallDevtoolsHookOptions): Instal
       disposers.forEach((dispose) => dispose())
     },
   }
-}
-
-// A Vapor child inserted into an element (`<div><Child /></div>`) is not reachable from
-// its parent's block, and on first mount its `component:added` fires before `app:init`,
-// when the app is not registered yet. Record the parent link from every hook event,
-// whether or not the app is known, so the tree can find the child later.
-function trackVaporChild(runtime: DevtoolsRuntime, eventName: string, payload: unknown[]) {
-  const instance = payload[3]
-  if (!instance || typeof instance !== 'object') return
-  if (eventName === 'component:added') runtime.registry.trackVaporChild(instance)
-  else if (eventName === 'component:removed') runtime.registry.untrackVaporChild(instance)
 }
 
 function createDevtoolsHookableBridge(): DevtoolsHookableBridge {

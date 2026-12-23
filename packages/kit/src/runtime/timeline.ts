@@ -33,6 +33,7 @@ interface RuntimeTimelineState {
   perfEndQueue: WeakMap<InstanceRef, Map<string, PerformanceEndEvent>>
   groupSeed: number
   eventTimes: number[]
+  eventTimesHead: number
   droppedByLayer: Map<string, number>
   limitFlushPending: boolean
   disposed: boolean
@@ -92,6 +93,7 @@ export function createRuntimeTimeline(
     perfEndQueue: new WeakMap(),
     groupSeed: 0,
     eventTimes: [],
+    eventTimesHead: 0,
     droppedByLayer: new Map(),
     limitFlushPending: false,
     disposed: false,
@@ -109,7 +111,12 @@ export function createRuntimeTimeline(
     })
   }
 
-  if (typeof window !== 'undefined') {
+  let domListenersAttached = false
+  const domListeners: Array<() => void> = []
+
+  const attachDomListeners = () => {
+    if (domListenersAttached || state.disposed || typeof window === 'undefined') return
+    domListenersAttached = true
     for (const eventType of MOUSE_EVENTS) {
       const handler = (event: MouseEvent) => {
         if (!state.pageOpen || !admitTimelineEvent(runtime, state, 'mouse')) return
@@ -125,7 +132,7 @@ export function createRuntimeTimeline(
       }
 
       window.addEventListener(eventType, handler, { capture: true, passive: true })
-      disposers.push(() => window.removeEventListener(eventType, handler, { capture: true }))
+      domListeners.push(() => window.removeEventListener(eventType, handler, { capture: true }))
     }
 
     for (const eventType of KEYBOARD_EVENTS) {
@@ -146,8 +153,20 @@ export function createRuntimeTimeline(
       }
 
       window.addEventListener(eventType, handler, { capture: true, passive: true })
-      disposers.push(() => window.removeEventListener(eventType, handler, { capture: true }))
+      domListeners.push(() => window.removeEventListener(eventType, handler, { capture: true }))
     }
+  }
+
+  const detachDomListeners = () => {
+    if (!domListenersAttached) return
+    domListenersAttached = false
+    for (const remove of domListeners) remove()
+    domListeners.length = 0
+  }
+
+  const syncDomListeners = () => {
+    if (state.pageOpen && !state.disposed) attachDomListeners()
+    else detachDomListeners()
   }
 
   disposers.push(
@@ -205,8 +224,10 @@ export function createRuntimeTimeline(
     },
     dispose() {
       state.disposed = true
+      detachDomListeners()
       state.droppedByLayer.clear()
       state.eventTimes.length = 0
+      state.eventTimesHead = 0
       disposers.forEach((dispose) => dispose())
       state.layerOwners.clear()
       state.perfGroups = new WeakMap()
@@ -237,16 +258,19 @@ export function createRuntimeTimeline(
       state.pages.set(clientId, { revision, open })
       // Recompute on page changes so high-frequency hooks only read a boolean.
       state.pageOpen = open || [...state.pages.values()].some((client) => client.open)
+      syncDomListeners()
       if (!isPerformanceRecorded(state)) clearPerformancePairs(state)
     },
     removePage(clientId) {
       if (!state.pages.delete(clientId)) return
       state.pageOpen = [...state.pages.values()].some((client) => client.open)
+      syncDomListeners()
       if (!state.pageOpen) clearPerformancePairs(state)
     },
     resetPages() {
       state.pages.clear()
       state.pageOpen = false
+      syncDomListeners()
       clearPerformancePairs(state)
     },
     isPerformanceRecorded: () => isPerformanceRecorded(state),
@@ -354,8 +378,21 @@ function admitTimelineEvent(
   // Bound work before encoding: the transport limit alone still serializes
   // every event in a render burst, including events that will be discarded.
   const now = Date.now()
-  while (state.eventTimes.length && state.eventTimes[0]! <= now - 1_000) state.eventTimes.shift()
-  if (state.eventTimes.length >= runtime.budget.timeline.maxEventsPerSecond) {
+  const cutoff = now - 1_000
+  while (
+    state.eventTimesHead < state.eventTimes.length &&
+    state.eventTimes[state.eventTimesHead]! <= cutoff
+  )
+    state.eventTimesHead++
+  if (state.eventTimesHead > 0 && state.eventTimesHead * 2 >= state.eventTimes.length) {
+    state.eventTimes.copyWithin(0, state.eventTimesHead)
+    state.eventTimes.length -= state.eventTimesHead
+    state.eventTimesHead = 0
+  }
+  if (
+    state.eventTimes.length - state.eventTimesHead >=
+    runtime.budget.timeline.maxEventsPerSecond
+  ) {
     runtime.performance.recordDropped()
     state.droppedByLayer.set(layerId, (state.droppedByLayer.get(layerId) ?? 0) + 1)
     if (!state.limitFlushPending) {
