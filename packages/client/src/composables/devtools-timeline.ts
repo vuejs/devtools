@@ -41,6 +41,12 @@ const TIMELINE_PENDING_LIMIT = 5_000
 const TIMELINE_PAGE_RETRY_INTERVAL = 1_000
 const TIMELINE_SETTINGS_STORAGE = 'vue-devtools-next:timeline-settings'
 
+const timeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
 interface StoredTimelineSettings {
   recording: boolean
   disabledLayerIds: string[]
@@ -52,7 +58,7 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
   const timeline = shallowRef<TimelineEntry[]>([])
   const timelineLayers = shallowRef<TimelineLayerEntry[]>([])
   const timelineRecording = ref(initialTimelineSettings.recording)
-  const disabledTimelineLayerIds = ref<Set<string>>(
+  const disabledTimelineLayerIds = shallowRef<Set<string>>(
     new Set(initialTimelineSettings.disabledLayerIds),
   )
   const selectedTimelineLayerId = ref(initialTimelineSettings.selectedLayerId)
@@ -69,17 +75,15 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
   let pendingCount = 0
   let pendingDropped = 0
 
-  watch(
-    [timelineRecording, disabledTimelineLayerIds, selectedTimelineLayerId],
-    () => {
-      writeTimelineSettings({
-        recording: timelineRecording.value,
-        disabledLayerIds: [...disabledTimelineLayerIds.value],
-        selectedLayerId: selectedTimelineLayerId.value,
-      })
-    },
-    { deep: true },
-  )
+  const layerIds = new Set<string>()
+
+  watch([timelineRecording, disabledTimelineLayerIds, selectedTimelineLayerId], () => {
+    writeTimelineSettings({
+      recording: timelineRecording.value,
+      disabledLayerIds: [...disabledTimelineLayerIds.value],
+      selectedLayerId: selectedTimelineLayerId.value,
+    })
+  })
 
   function handleTimelineEvent(event: DevtoolsRpcEvent) {
     if (event.type === 'timeline:layerAdded' && event.layerId) {
@@ -105,6 +109,7 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
   function resetTimeline() {
     timeline.value = []
     timelineLayers.value = []
+    layerIds.clear()
     eventSeed = 0
     discardPendingTimelineEvents()
   }
@@ -153,68 +158,81 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
     }
     if (!batch.length) return
 
+    let newLayers: TimelineLayerEntry[] | undefined
+    const appended: TimelineEntry[] = []
     for (const event of batch) {
       const layerId = event.layerId
       if (!layerId || !isTimelineLayerEnabled(layerId)) continue
-      upsertTimelineLayer({
-        id: layerId,
-        label: formatTimelineLayerLabel(layerId),
-        appId: event.appId,
-        pluginId: event.pluginId,
-      })
-    }
-
-    const appended = batch.flatMap((event) => {
-      const layerId = event.layerId
-      if (!layerId || !isTimelineLayerEnabled(layerId)) return []
+      if (!layerIds.has(layerId)) {
+        layerIds.add(layerId)
+        newLayers ??= []
+        newLayers.push({
+          id: layerId,
+          label: formatTimelineLayerLabel(layerId),
+          appId: event.appId,
+          pluginId: event.pluginId,
+        })
+      }
       const limited = event.type === 'timeline:eventsLimited'
       const dropped = event.dropped ?? 0
       const coalesced = event.coalesced ?? 0
-      return [
-        {
-          id: eventSeed++,
-          type: event.type,
-          time: event.time ?? Date.now(),
-          label: limited
-            ? formatTimelineLimitLabel(dropped, coalesced)
-            : (event.title ?? event.type.replaceAll(':', ' ')),
-          appId: event.appId,
-          pluginId: event.pluginId,
-          layerId,
-          title: limited ? formatTimelineLimitLabel(dropped, coalesced) : event.title,
-          subtitle: limited ? (event.subtitle ?? 'Runtime event limit reached') : event.subtitle,
-          data: event.data,
-          meta: event.meta,
-          groupId: event.groupId,
-          logType: limited ? ('warning' as const) : event.logType,
-          all: event.all,
-          dropped,
-          coalesced,
-        },
-      ]
-    })
+      const limitLabel = limited ? formatTimelineLimitLabel(dropped, coalesced) : undefined
+      appended.push({
+        id: eventSeed++,
+        type: event.type,
+        time: event.time ?? Date.now(),
+        label: limitLabel ?? event.title ?? event.type.replaceAll(':', ' '),
+        appId: event.appId,
+        pluginId: event.pluginId,
+        layerId,
+        title: limitLabel ?? event.title,
+        subtitle: limited ? (event.subtitle ?? 'Runtime event limit reached') : event.subtitle,
+        data: event.data,
+        meta: event.meta,
+        groupId: event.groupId,
+        logType: limited ? ('warning' as const) : event.logType,
+        all: event.all,
+        dropped,
+        coalesced,
+      })
+    }
 
-    const combined = [...timeline.value, ...appended]
-    if (combined.length > TIMELINE_HISTORY_LIMIT) {
-      const droppedEntries = combined.length - TIMELINE_HISTORY_LIMIT + 1
-      const firstDroppedLayer = combined[0]?.layerId ?? 'timeline'
-      timeline.value = [
-        ...combined.slice(-(TIMELINE_HISTORY_LIMIT - 1)),
-        {
-          id: eventSeed++,
-          type: 'timeline:eventsLimited',
-          time: Date.now(),
-          label: formatTimelineLimitLabel(droppedEntries, 0),
-          layerId: firstDroppedLayer,
-          title: formatTimelineLimitLabel(droppedEntries, 0),
-          subtitle: 'Client history limit reached',
-          logType: 'warning',
-          dropped: droppedEntries,
-          coalesced: 0,
-        },
-      ]
+    if (newLayers) timelineLayers.value = [...timelineLayers.value, ...newLayers]
+    if (!appended.length) {
+      if (pendingCount) scheduleFlush()
+      return
+    }
+
+    const existing = timeline.value
+    const total = existing.length + appended.length
+    if (total > TIMELINE_HISTORY_LIMIT) {
+      const droppedEntries = total - TIMELINE_HISTORY_LIMIT + 1
+      const firstDroppedLayer = existing[0]?.layerId ?? appended[0]?.layerId ?? 'timeline'
+      const keepExisting = Math.max(0, existing.length - droppedEntries)
+      const keepAppended = Math.min(appended.length, TIMELINE_HISTORY_LIMIT - 1)
+      const next: TimelineEntry[] = []
+      if (keepExisting > 0) {
+        const start = existing.length - keepExisting
+        for (let i = start; i < existing.length; i++) next.push(existing[i]!)
+      }
+      const appendedStart = appended.length - keepAppended
+      for (let i = appendedStart; i < appended.length; i++) next.push(appended[i]!)
+      const limitLabel = formatTimelineLimitLabel(droppedEntries, 0)
+      next.push({
+        id: eventSeed++,
+        type: 'timeline:eventsLimited',
+        time: Date.now(),
+        label: limitLabel,
+        layerId: firstDroppedLayer,
+        title: limitLabel,
+        subtitle: 'Client history limit reached',
+        logType: 'warning',
+        dropped: droppedEntries,
+        coalesced: 0,
+      })
+      timeline.value = next
     } else {
-      timeline.value = combined
+      timeline.value = existing.length ? [...existing, ...appended] : appended
     }
 
     if (pendingCount) scheduleFlush()
@@ -242,22 +260,32 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
   }
 
   function upsertTimelineLayer(layer: TimelineLayerEntry) {
+    layerIds.add(layer.id)
     const index = timelineLayers.value.findIndex((item) => item.id === layer.id)
     if (index === -1) {
       timelineLayers.value = [...timelineLayers.value, layer]
       return
     }
 
-    timelineLayers.value = timelineLayers.value.map((item, itemIndex) =>
-      itemIndex === index
-        ? {
-            ...item,
-            ...layer,
-            label: layer.label || item.label,
-            color: layer.color ?? item.color,
-          }
-        : item,
+    const existing = timelineLayers.value[index]!
+    const nextLabel = layer.label || existing.label
+    const nextColor = layer.color ?? existing.color
+    if (
+      existing.label === nextLabel &&
+      existing.color === nextColor &&
+      existing.appId === (layer.appId ?? existing.appId) &&
+      existing.pluginId === (layer.pluginId ?? existing.pluginId)
     )
+      return
+
+    const next = timelineLayers.value.slice()
+    next[index] = {
+      ...existing,
+      ...layer,
+      label: nextLabel,
+      color: nextColor,
+    }
+    timelineLayers.value = next
   }
 
   function formatTimelineLayerLabel(layerId: string): string {
@@ -369,11 +397,7 @@ export function createDevtoolsTimeline(getRpcClient: () => DevtoolsRpcClient | u
 
   function formatTime(time?: number): string {
     if (!time) return '-'
-    return new Intl.DateTimeFormat(undefined, {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }).format(time)
+    return timeFormatter.format(time)
   }
 
   function readTimelineSettings(): StoredTimelineSettings {
