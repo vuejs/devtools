@@ -51,7 +51,7 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
       return result
     },
     async [DEVTOOLS_RPC_COMMAND](this: object, command) {
-      if (command.type === 'components:editState') {
+      if (command.type === 'components:editState' || command.type === 'inspectors:editState') {
         const payload = command.payload as
           | { value?: unknown; valueIsNegativeZero?: boolean }
           | undefined

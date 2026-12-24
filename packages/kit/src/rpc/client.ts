@@ -42,7 +42,10 @@ export function createDevtoolsRpcClient(
   const command = (request: RuntimeCommand) => {
     // Chrome runtime ports serialize -0 as 0. Keep the sign separate from the user value.
     const payload = request.payload as { value?: unknown } | undefined
-    if (request.type === 'components:editState' && Object.is(payload?.value, -0)) {
+    if (
+      (request.type === 'components:editState' || request.type === 'inspectors:editState') &&
+      Object.is(payload?.value, -0)
+    ) {
       return rpc.$call(DEVTOOLS_RPC_COMMAND, {
         ...request,
         payload: { ...payload, valueIsNegativeZero: true },
