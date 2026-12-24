@@ -112,9 +112,17 @@ export function registerComponentHandlers(
           includeAncestors,
           visit: (node, instance) => visitNode(runtime, node, instance, ''),
         })
-      return runtime.components.search(query.appId, matches, undefined, includeAncestors)
+      return runtime.components.search(query.appId, matches, undefined, includeAncestors, {
+        slice: true,
+      })
     }
-    const snapshot = runtime.components.search(query.appId, filter, undefined, includeAncestors)
+    const snapshot = await runtime.components.search(
+      query.appId,
+      filter,
+      undefined,
+      includeAncestors,
+      { slice: true },
+    )
     if (runtime.hasPluginHook('visitComponentTree'))
       await applyVisitComponentTreeHooks(runtime, snapshot.nodes, filter)
     return snapshot
