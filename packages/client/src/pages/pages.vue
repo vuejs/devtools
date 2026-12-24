@@ -137,13 +137,13 @@ function isParamPart(part: string): boolean {
 <template>
   <div class="block h-full overflow-auto">
     <div class="h-full grid grid-rows-[auto_1fr]">
-      <div class="border-b border-base px-4 py-3 flex flex-col gap-1">
+      <div class="border-b border-b-solid border-base px-4 py-3 flex flex-col gap-1.5">
         <div>
           <span class="op50">Current route</span>
         </div>
 
         <div
-          class="group relative min-w-0 flex items-center justify-between gap-0.5 overflow-hidden rounded-1 border border-primary-100 px-3 py-0.75 color-base dark:border-gray-700"
+          class="min-w-0 flex items-center gap-1 rounded-1.5 border border-solid border-#8883 bg-active px-2.5 py-1.5 color-base focus-within:border-emerald-500"
           :class="
             routeInput === currentRoute?.path
               ? ''
@@ -158,7 +158,7 @@ function isParamPart(part: string): boolean {
           />
           <input
             v-model="routeInput"
-            class="w-full border-0 bg-transparent color-inherit outline-none placeholder-color-gray-500 dark:placeholder-gray-300"
+            class="min-w-0 flex-1 border-0 bg-transparent color-inherit outline-none placeholder-color-gray-500 dark:placeholder-gray-300"
             type="text"
             placeholder="/"
             aria-label="Route path"
@@ -199,23 +199,23 @@ function isParamPart(part: string): boolean {
               </div>
             </summary>
 
-            <div class="mt-1 flex flex-col gap-2 pb-6 pt-2">
-              <table v-if="routes.length" class="w-full">
-                <thead class="border-b border-base px-3">
+            <div class="mt-1 overflow-auto px-4 pb-6 pt-2">
+              <table v-if="routes.length" class="w-full min-w-112 table-fixed border-collapse">
+                <thead class="border-b border-b-solid border-base">
                   <tr>
-                    <th class="text-left" />
-                    <th class="text-left">Route Path</th>
-                    <th class="text-left">Name</th>
-                    <th v-if="metaFieldVisible" class="text-left">Route Meta</th>
+                    <th class="w-16" />
+                    <th class="py-1.5 text-left">Route Path</th>
+                    <th class="w-1/4 text-left">Name</th>
+                    <th v-if="metaFieldVisible" class="w-1/3 text-left">Route Meta</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr
                     v-for="item in routes"
                     :key="item.id"
-                    class="group h-7 border-b border-dashed border-transparent hover:border-base"
+                    class="h-8 border-b border-b-solid border-#8881 hover:bg-active"
                   >
-                    <td class="w-20 pr-1">
+                    <td class="pr-2">
                       <div class="flex items-center justify-end">
                         <span
                           v-if="routeMatches(currentRoute?.matched ?? [], item)"
@@ -234,8 +234,8 @@ function isParamPart(part: string): boolean {
                       </div>
                     </td>
 
-                    <td class="text-sm">
-                      <div class="inline-flex items-center gap-3">
+                    <td class="pr-3 text-sm [overflow-wrap:anywhere]">
+                      <div class="flex items-center gap-3">
                         <button
                           v-if="!hasRouteParams(item)"
                           class="border-0 bg-transparent p-0 color-inherit font-mono"
@@ -318,24 +318,26 @@ function isParamPart(part: string): boolean {
                       </div>
                     </td>
 
-                    <td class="w-0 whitespace-nowrap pr-1 text-left font-mono text-sm op50">
+                    <td
+                      class="pr-3 text-left font-mono text-sm color-muted [overflow-wrap:anywhere]"
+                    >
                       {{ item.name ?? '-' }}
                     </td>
 
                     <td
                       v-if="metaFieldVisible"
-                      class="w-50 whitespace-nowrap pr-1 text-left font-mono text-sm op50 hover:text-primary hover:op100"
+                      class="pr-2 text-left font-mono text-sm color-muted hover:color-active"
                     >
                       <button
                         v-if="hasMeta(item)"
-                        class="block w-50 cursor-pointer overflow-hidden text-ellipsis whitespace-nowrap border-0 bg-transparent p-0 text-left color-inherit font-mono text-sm"
+                        class="block w-full cursor-pointer truncate border-0 bg-transparent p-0 text-left color-inherit font-mono text-sm"
                         type="button"
                         :title="metaToString(item.meta, 2)"
                         @click="selectMeta(item.meta)"
                       >
                         {{ metaToString(item.meta) }}
                       </button>
-                      <span v-else class="inline-block w-50">-</span>
+                      <span v-else>-</span>
                     </td>
                   </tr>
                 </tbody>
@@ -344,7 +346,7 @@ function isParamPart(part: string): boolean {
               <div v-else class="px-4 py-8 text-center color-muted">No routes</div>
             </div>
           </details>
-          <div class="border-b border-base" />
+          <div class="border-b border-b-solid border-base" />
         </Pane>
 
         <Pane v-if="selectedMeta" size="30" class="overflow-auto!">
@@ -360,7 +362,7 @@ function isParamPart(part: string): boolean {
               />
             </div>
             <pre
-              class="m-0 mt-2 overflow-auto rounded-1 border border-base bg-active p-3 font-state-field text-12px leading-5"
+              class="m-0 mt-2 whitespace-pre-wrap [overflow-wrap:anywhere] rounded-1 border border-solid border-base bg-active p-3 font-state-field text-12px leading-5"
             ><code>{{ JSON.stringify(selectedMeta, null, 2) }}</code></pre>
           </div>
         </Pane>

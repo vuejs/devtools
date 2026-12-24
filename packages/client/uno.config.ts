@@ -8,6 +8,7 @@ export default defineConfig({
       'color-active': 'text-emerald-700 dark:text-emerald-300',
       'bg-base': 'bg-white dark:bg-#111',
       'bg-subtle': 'bg-neutral-50 dark:bg-#171717',
+      'bg-subtle-muted': 'bg-neutral-50/60 dark:bg-#171717/60',
       'bg-active': 'bg-#8881',
       'bg-glass': 'bg-white/78 dark:bg-#111/78 backdrop-blur-7',
       'bg-dots':
@@ -19,6 +20,14 @@ export default defineConfig({
       'panel-card': 'rounded-lg border border-base bg-base',
       'btn-icon':
         'h-8 w-8 rounded-full flex items-center justify-center border border-transparent hover:bg-active color-muted hover:color-base',
+      keycap:
+        'inline-flex items-center justify-center min-w-4 box-border rounded-1 border border-solid border-#8883 border-b-2 bg-active px-1.5 text-xs leading-5 color-base',
+      'panel-toolbar':
+        'h-12 box-border shrink-0 flex items-center gap-2 border-b border-b-solid border-base px-2.5',
+      'inspector-search':
+        'min-w-0 flex flex-1 items-center gap-0.5 rounded-1 px-1.5 py-1 color-base focus-within:bg-active',
+      'overview-card':
+        'min-h-25 box-border flex flex-1 flex-col items-center justify-center gap-2 rounded-1.5 border border-solid border-base bg-subtle-muted p-4 color-muted no-underline transition-colors duration-200 hover:border-emerald-500/40 hover:color-active',
       'metric-card': 'rounded-lg border border-base bg-subtle p-3',
       'nav-item':
         'h-10 w-10 rounded-full flex items-center justify-center color-muted hover:color-base hover:bg-active',
@@ -36,14 +45,13 @@ export default defineConfig({
         'self-stretch max-w-full !w-auto justify-start gap-3 !rounded-none px-3',
       'tab-icon': 'h-5 w-5 shrink-0 text-5',
       'settings-button':
-        'min-h-8 inline-flex items-center justify-center gap-1.5 rounded-1 border border-solid border-[#d4d4d4] bg-transparent px-3 py-1 color-inherit font-[inherit] appearance-none dark:border-[#737373] hover:bg-active',
-      'settings-button-primary': 'border-primary-500 text-primary-700 dark:text-primary-300',
+        'min-h-8 box-border inline-flex items-center justify-center gap-1.5 rounded-1 border border-solid border-#8883 bg-transparent px-3 py-1 color-inherit font-[inherit] appearance-none hover:bg-active',
       'settings-button-warning':
         'border-amber-600 text-amber-700 dark:border-amber-400 dark:text-amber-300',
       'settings-icon-button':
         'h-5.5 min-w-5.5 inline-flex items-center justify-center rounded-1 border-0 bg-transparent px-1 color-inherit op65 hover:bg-active hover:op100 disabled:cursor-default disabled:op25 disabled:hover:bg-transparent',
       'settings-select':
-        'min-h-8 min-w-30 rounded-1 border border-solid border-[#d4d4d4] bg-transparent py-1 pl-2.5 pr-7 color-inherit font-[inherit] appearance-none dark:border-[#737373]',
+        'min-h-8 min-w-30 rounded-1 border border-solid border-#8883 bg-transparent py-1 px-2.5 color-inherit font-[inherit] hover:bg-active',
       'selectable-item':
         'flex items-center px-2 py-1 rounded cursor-pointer hover:bg-primary-200 dark:hover:bg-gray-800',
       'selectable-item-active': 'text-white bg-primary-600 hover:text-white hover:bg-primary-600',

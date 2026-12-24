@@ -178,17 +178,17 @@ function includesFilter(value: string | undefined, filter: string): boolean {
 </script>
 
 <template>
-  <div class="relative h-full min-h-0 flex flex-col p-2">
-    <div class="shrink-0 flex items-center gap-2 py-2">
+  <div class="relative h-full min-h-0 flex flex-col">
+    <div class="panel-toolbar">
       <span
         v-if="selectedNode && selectedLabelMode === 'plain'"
-        class="font-state-field min-w-0 shrink-0 overflow-hidden text-ellipsis whitespace-nowrap px-1 text-3.5"
+        class="font-state-field min-w-0 max-w-2/5 truncate px-1 text-3.5"
       >
         {{ selectedNode.label }}
       </span>
       <span
         v-else-if="selectedNode"
-        class="font-state-field min-w-0 shrink-0 flex items-center px-1 text-3.5"
+        class="font-state-field min-w-0 max-w-2/5 flex items-center px-1 text-3.5"
       >
         <span class="text-gray-400 dark:text-gray-600">&lt;</span>
         <span class="max-w-40 overflow-hidden text-ellipsis whitespace-nowrap">
@@ -200,11 +200,9 @@ function includesFilter(value: string | undefined, filter: string): boolean {
         {{ noSelectionText }}
       </span>
 
-      <label
-        class="group relative min-w-0 flex flex-1 items-center justify-between gap-0.5 overflow-hidden rounded-1 border border-primary-100 px-3 py-0.75 color-base dark:border-gray-700"
-      >
+      <label class="inspector-search">
         <input
-          class="min-w-0 w-full border-0 bg-transparent p-0 outline-none text-3.5 color-inherit placeholder-color-gray-500 dark:placeholder-gray-300"
+          class="min-w-0 w-full border-0 bg-transparent p-0 outline-none text-3.5 color-inherit placeholder-neutral-500 dark:placeholder-neutral-400"
           :placeholder="filterPlaceholder"
           :value="filter"
           type="search"
@@ -225,15 +223,19 @@ function includesFilter(value: string | undefined, filter: string): boolean {
       </button>
     </div>
 
-    <div v-if="selectedNodeId" ref="stateContainer" class="min-h-0 flex-1 overflow-auto px-1 pb-3">
+    <div
+      v-if="selectedNodeId"
+      ref="stateContainer"
+      class="min-h-0 flex-1 overflow-auto px-2.5 pt-1 pb-3"
+    >
       <div v-if="loading && !state" class="py-8 text-center color-muted">
         {{ loadingText }}
       </div>
 
       <div v-else-if="!emptyState">
-        <section v-for="section in filteredStateSections" :key="section.id">
+        <section v-for="section in filteredStateSections" :key="section.id" class="mt-2 first:mt-0">
           <button
-            class="w-full flex cursor-pointer items-center border-0 bg-transparent p-0 text-left color-inherit hover:bg-active"
+            class="w-full flex cursor-pointer items-center gap-1 rounded-1 border-0 bg-transparent px-0 py-0.5 text-left color-inherit hover:bg-active"
             type="button"
             :aria-expanded="isStateSectionExpanded(section.id)"
             @click="toggleStateSection(section.id)"
@@ -243,7 +245,7 @@ function includesFilter(value: string | undefined, filter: string): boolean {
               :class="isStateSectionExpanded(section.id) ? 'rotate-90' : ''"
               aria-hidden="true"
             />
-            <span class="font-state-field text-3.5 text-#a3a3a3">
+            <span class="font-state-field text-3.5 font-500 text-neutral-700 dark:text-neutral-300">
               {{ section.label }}
             </span>
             <span v-if="section.partial" class="ml-2 color-muted text-11px">partial</span>

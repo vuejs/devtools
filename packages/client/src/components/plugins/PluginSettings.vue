@@ -81,7 +81,7 @@ function setPluginSettingValue(key: string, value: unknown) {
 <template>
   <section class="plugin-settings-pane h-full min-h-0 flex flex-col bg-transparent">
     <div
-      class="min-h-15 shrink-0 flex items-center gap-2 border-b border-base px-4 font-state-field text-3.5"
+      class="min-h-15 box-border shrink-0 flex items-center gap-2 border-b border-b-solid border-base px-4 font-state-field text-3.5"
     >
       <span>Settings</span>
       <span class="color-muted font-400">{{ selectedSettingEntries.length }}</span>
@@ -92,7 +92,7 @@ function setPluginSettingValue(key: string, value: unknown) {
         <div
           v-for="[key, schema] in selectedSettingEntries"
           :key="key"
-          class="plugin-setting-row mx-4 grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-4 border-b border-base py-3"
+          class="plugin-setting-row mx-4 grid grid-cols-[minmax(0,1fr)_max-content] items-center gap-3 border-b border-b-solid border-base py-3"
         >
           <div class="min-w-0">
             <div class="font-state-field text-3.5">
@@ -117,7 +117,7 @@ function setPluginSettingValue(key: string, value: unknown) {
 
             <div
               v-else-if="getSettingType(schema) === 'choice' && schema.component === 'button-group'"
-              class="min-w-0 inline-flex overflow-hidden rounded-1 border border-base"
+              class="min-w-0 inline-flex overflow-hidden rounded-1 border border-solid border-base"
             >
               <button
                 v-for="option in getChoiceOptions(schema)"
@@ -171,9 +171,7 @@ function setPluginSettingValue(key: string, value: unknown) {
         </div>
       </template>
 
-      <div v-else class="mx-4 border-b border-base py-3 color-muted font-state-field text-3.5">
-        No plugin settings
-      </div>
+      <div v-else class="mx-4 py-3 color-muted font-state-field text-3.5">No plugin settings</div>
     </div>
   </section>
 </template>
