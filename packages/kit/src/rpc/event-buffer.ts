@@ -392,6 +392,19 @@ function mergeRuntimeEvents(previous: DevtoolsRpcEvent, next: DevtoolsRpcEvent):
   return { ...next, patches }
 }
 
+const budgetedMessages = new WeakMap<object, number>()
+
+export function markRuntimeMessageWithinBudget<T extends object>(value: T, maxBytes: number): T {
+  if (Number.isFinite(maxBytes)) budgetedMessages.set(value, maxBytes)
+  return value
+}
+
+export function isRuntimeMessageWithinBudget(value: unknown, maxBytes: number): boolean {
+  if (value == null || typeof value !== 'object') return false
+  const verifiedLimit = budgetedMessages.get(value)
+  return verifiedLimit !== undefined && verifiedLimit <= maxBytes
+}
+
 export function measureRuntimeMessageBytes(value: unknown): number {
   try {
     const serialized = JSON.stringify(value)

@@ -3,7 +3,7 @@ import type {
   ExpandedValueMessage,
   StatePageOptions,
 } from '../../protocol'
-import { measureRuntimeMessageBytes } from '../../rpc/event-buffer'
+import { markRuntimeMessageWithinBudget, measureRuntimeMessageBytes } from '../../rpc/event-buffer'
 
 type Result = ComponentStateSnapshotMessage | ExpandedValueMessage
 interface PageSource {
@@ -103,7 +103,9 @@ export class StatePages {
       update()
       bytes = measureRuntimeMessageBytes(result)
     }
+    let trimmed = false
     while (bytes > limit && count > 1) {
+      trimmed = true
       if ('sections' in result) {
         const section = [...result.sections]
           .reverse()
@@ -115,10 +117,12 @@ export class StatePages {
       count--
       update()
     }
-    if (measureRuntimeMessageBytes(result) > limit)
+    const finalBytes = trimmed ? measureRuntimeMessageBytes(result) : bytes
+    if (finalBytes > limit)
       throw new Error(
         'A single state entry exceeds the response budget. Read a narrower field path or expand its value separately.',
       )
+    markRuntimeMessageWithinBudget(result, this.maxBytes)
     if (count === 0 && offset < session.total)
       throw new Error('State changed during pagination. Restart at page 1 without snapshotId.')
     session.offset = offset + count

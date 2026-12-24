@@ -13,7 +13,11 @@ import { DEVTOOLS_RPC_COMMAND, DEVTOOLS_RPC_EVENTS, DEVTOOLS_RPC_QUERY } from '.
 import type { DevtoolsRpcChannel, DevtoolsRpcChannelHandle } from './channel'
 import type { DevtoolsRpcClientFunctions, DevtoolsRpcServerFunctions } from './types'
 import { createComponentEventFilter } from './component-events'
-import { createRuntimeEventBuffer, measureRuntimeMessageBytes } from './event-buffer'
+import {
+  createRuntimeEventBuffer,
+  isRuntimeMessageWithinBudget,
+  measureRuntimeMessageBytes,
+} from './event-buffer'
 
 export interface DevtoolsRpcServer {
   attachInPage(
@@ -41,12 +45,13 @@ export function createDevtoolsRpcServer(runtime: DevtoolsRuntime): DevtoolsRpcSe
     async [DEVTOOLS_RPC_QUERY](query) {
       componentEvents.observe(query)
       const result = await runtime.queryCustom(query)
-      const bytes = measureRuntimeMessageBytes(result)
-      if (bytes > runtime.budget.transport.maxMessageBytes) {
-        runtime.performance.recordDropped()
-        throw new Error(
-          `Runtime query response exceeds maxMessageBytes (${bytes} > ${runtime.budget.transport.maxMessageBytes})`,
-        )
+      const maxBytes = runtime.budget.transport.maxMessageBytes
+      if (!isRuntimeMessageWithinBudget(result, maxBytes)) {
+        const bytes = measureRuntimeMessageBytes(result)
+        if (bytes > maxBytes) {
+          runtime.performance.recordDropped()
+          throw new Error(`Runtime query response exceeds maxMessageBytes (${bytes} > ${maxBytes})`)
+        }
       }
       return result
     },
