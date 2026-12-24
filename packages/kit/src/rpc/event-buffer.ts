@@ -39,6 +39,7 @@ export function createRuntimeEventBuffer(
   // Keyed events coalesce, so only events without a key can grow the buffer without bound.
   const unkeyedEntries: BufferedRuntimeEvent[] = []
   const timelineEventTimes: number[] = []
+  let timelineEventTimesHead = 0
   let generation = 0
   let running: Promise<void> | undefined
   let timelineLimits = new Map<string, { dropped: number; coalesced: number }>()
@@ -243,6 +244,7 @@ export function createRuntimeEventBuffer(
     unkeyedEntries.length = 0
     keyedEntries.clear()
     timelineEventTimes.length = 0
+    timelineEventTimesHead = 0
     timelineLimits.clear()
     setBackpressurePaused(false)
     updateMetrics()
@@ -252,9 +254,22 @@ export function createRuntimeEventBuffer(
     if (!options.budget.timeline.enabled) return false
 
     const now = options.now?.() ?? Date.now()
-    while (timelineEventTimes.length && timelineEventTimes[0]! <= now - 1_000)
-      timelineEventTimes.shift()
-    if (timelineEventTimes.length >= options.budget.timeline.maxEventsPerSecond) return false
+    const cutoff = now - 1_000
+    while (
+      timelineEventTimesHead < timelineEventTimes.length &&
+      timelineEventTimes[timelineEventTimesHead]! <= cutoff
+    )
+      timelineEventTimesHead++
+    if (timelineEventTimesHead > 0 && timelineEventTimesHead * 2 >= timelineEventTimes.length) {
+      timelineEventTimes.copyWithin(0, timelineEventTimesHead)
+      timelineEventTimes.length -= timelineEventTimesHead
+      timelineEventTimesHead = 0
+    }
+    if (
+      timelineEventTimes.length - timelineEventTimesHead >=
+      options.budget.timeline.maxEventsPerSecond
+    )
+      return false
 
     timelineEventTimes.push(now)
     return true
