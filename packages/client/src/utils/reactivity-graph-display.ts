@@ -54,16 +54,16 @@ export function normalizeSearch(value: string) {
 
 export function matchesGraphSearch(node: ReactivityGraphNode, query: string) {
   if (!query) return true
+  if (node.id.toLowerCase().includes(query)) return true
+  if (node.label.toLowerCase().includes(query)) return true
+  if (nodeTypeLabel(node.type).toLowerCase().includes(query)) return true
+  if (formatNodeValue(node).toLowerCase().includes(query)) return true
 
-  const fields = [
-    node.id,
-    node.label,
-    nodeTypeLabel(node.type),
-    formatNodeValue(node),
-    ...Object.values(node.data).map((value) => String(value)),
-  ]
+  for (const value of Object.values(node.data)) {
+    if (String(value).toLowerCase().includes(query)) return true
+  }
 
-  return fields.some((field) => field.toLowerCase().includes(query))
+  return false
 }
 
 export function formatNodeValue(node: ReactivityGraphNode | undefined) {

@@ -51,9 +51,11 @@ export function applyComponentTreePatches(
         const previous = byId.get(id)
         if (patch.op === 'update' && !previous) break
         const next = patch.op === 'insert' ? patch.node : { ...previous!, ...patch.changes }
-        if (previous) children.get(previous.parentId)?.delete(id)
         byId.set(id, next)
-        addChild(next)
+        if (!previous || previous.parentId !== next.parentId) {
+          if (previous) children.get(previous.parentId)?.delete(id)
+          addChild(next)
+        }
         break
       }
       case 'remove': {
@@ -68,54 +70,69 @@ export function applyComponentTreePatches(
         break
       }
       case 'reorder':
-        reorderSiblings(byId, patch.children)
+        reorderSiblings(children, patch.parentId, patch.children)
         break
     }
   }
 
-  return orderComponentTree([...byId.values()])
+  return orderComponentTree(byId, children)
 }
 
 // Siblings render in insertion order, so move the listed ones to the first
-// listed sibling's slot in the given order.
-function reorderSiblings(byId: Map<string, ComponentTreeNodeSnapshot>, order: string[]): void {
+// listed sibling's slot in the given order — touching only this parent's children.
+function reorderSiblings(
+  children: Map<string | undefined, Set<string>>,
+  parentId: string | undefined,
+  order: string[],
+): void {
+  const siblings = children.get(parentId)
+  if (!siblings || siblings.size < 2) return
   const listed = new Set(order)
-  const previous = new Map(byId)
-  byId.clear()
+  const next = new Set<string>()
   let placed = false
-  for (const [id, node] of previous) {
+  for (const id of siblings) {
     if (!listed.has(id)) {
-      byId.set(id, node)
+      next.add(id)
     } else if (!placed) {
       placed = true
       for (const orderedId of order) {
-        const ordered = previous.get(orderedId)
-        if (ordered) byId.set(orderedId, ordered)
+        if (siblings.has(orderedId)) next.add(orderedId)
       }
     }
   }
+  children.set(parentId, next)
 }
 
-function orderComponentTree(nodes: ComponentTreeNodeSnapshot[]): ComponentTreeNodeSnapshot[] {
+function orderComponentTree(
+  byId: Map<string, ComponentTreeNodeSnapshot>,
+  children: Map<string | undefined, Set<string>>,
+): ComponentTreeNodeSnapshot[] {
   // The kit also tracks branches expanded by other panels. Walk only from
   // real roots after the entire batch, so a parent may follow its children.
   // Expanding an unloaded branch later reads its current children.
-  const children = new Map<string | undefined, ComponentTreeNodeSnapshot[]>()
-  for (const node of nodes) {
-    const siblings = children.get(node.parentId) ?? []
-    siblings.push(node)
-    children.set(node.parentId, siblings)
-  }
-
   const ordered: ComponentTreeNodeSnapshot[] = []
   const visited = new Set<string>()
-  const stack = [...(children.get(undefined) ?? [])].reverse()
+  const rootIds = children.get(undefined)
+  if (!rootIds?.size) return ordered
+  const stack: ComponentTreeNodeSnapshot[] = []
+  const roots: ComponentTreeNodeSnapshot[] = []
+  for (const id of rootIds) {
+    const node = byId.get(id)
+    if (node) roots.push(node)
+  }
+  for (let index = roots.length - 1; index >= 0; index--) stack.push(roots[index]!)
   while (stack.length) {
     const node = stack.pop()!
     if (visited.has(node.id)) continue
     visited.add(node.id)
     ordered.push(node)
-    const descendants = children.get(node.id) ?? []
+    const childIds = children.get(node.id)
+    if (!childIds?.size) continue
+    const descendants: ComponentTreeNodeSnapshot[] = []
+    for (const id of childIds) {
+      const child = byId.get(id)
+      if (child) descendants.push(child)
+    }
     for (let index = descendants.length - 1; index >= 0; index--) stack.push(descendants[index]!)
   }
   return ordered

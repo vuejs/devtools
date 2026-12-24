@@ -58,11 +58,12 @@ export function buildComponentTree(
 
   const roots: ComponentSnapshot[] = []
   const childrenByParentId = new Map<string, ComponentSnapshot[]>()
+  const visibleParentCache = new Map<string, ComponentSnapshot | undefined>()
 
   for (const component of componentSnapshots) {
     if (!includedIds.has(component.id) || excludedIds.has(component.id)) continue
 
-    const parent = findVisibleParent(component, byId, includedIds, excludedIds)
+    const parent = findVisibleParent(component, byId, includedIds, excludedIds, visibleParentCache)
 
     if (!parent) {
       roots.push(component)
@@ -174,13 +175,29 @@ function findVisibleParent(
   byId: Map<string, ComponentSnapshot>,
   includedIds: Set<string>,
   excludedIds: Set<string>,
+  cache: Map<string, ComponentSnapshot | undefined>,
 ): ComponentSnapshot | undefined {
-  let parent = component.parentId ? byId.get(component.parentId) : undefined
+  const trail: string[] = []
+  let parentId = component.parentId
+  let resolved: ComponentSnapshot | undefined
 
-  while (parent) {
-    if (includedIds.has(parent.id) && !excludedIds.has(parent.id)) return parent
-    parent = parent.parentId ? byId.get(parent.parentId) : undefined
+  while (parentId) {
+    if (cache.has(parentId)) {
+      resolved = cache.get(parentId)
+      break
+    }
+    const parent = byId.get(parentId)
+    if (!parent) break
+    if (includedIds.has(parent.id) && !excludedIds.has(parent.id)) {
+      resolved = parent
+      break
+    }
+    trail.push(parent.id)
+    parentId = parent.parentId
   }
+
+  for (const id of trail) cache.set(id, resolved)
+  return resolved
 }
 
 function matchesAllComponentFilters(

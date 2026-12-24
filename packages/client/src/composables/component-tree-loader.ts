@@ -36,9 +36,12 @@ export function createComponentTreeLoader(options: TreeLoaderOptions) {
   }
 
   function observe(patches: ComponentTreePatch[]) {
+    if (!patches.length || !jobs.size) return
     // A live removal/update can overtake a query reply. Replay it after that
     // page so an older snapshot cannot resurrect a removed node or stale state.
-    for (const job of jobs.values()) job.events.push(...patches)
+    for (const job of jobs.values()) {
+      for (const patch of patches) job.events.push(patch)
+    }
   }
 
   function expand(componentId: string): Promise<void> {
