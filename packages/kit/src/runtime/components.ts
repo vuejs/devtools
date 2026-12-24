@@ -75,6 +75,7 @@ export class ComponentTreeStore {
   // independently of the cursor so cancellation cannot make them disappear.
   private pendingChildren = new Map<ComponentId, { appId: AppId; instances: Set<InstanceRef> }>()
   private pendingParents = new WeakMap<InstanceRef, ComponentId>()
+  private removedUnloaded = new WeakSet<InstanceRef>()
 
   constructor(
     private readonly registry: RuntimeRegistry,
@@ -124,7 +125,34 @@ export class ComponentTreeStore {
             ? this.commit(event.appId, [patch])
             : undefined
         }
-        if (!record) return
+        if (!record || !this.getNodes(event.appId).has(record.id)) {
+          const unloadedParent = this.resolveCollapsedParentId(
+            event.appId,
+            event.parent,
+            event.instance,
+          )
+          if (
+            unloadedParent &&
+            event.instance &&
+            !this.registry.isInstanceHidden(event.instance) &&
+            !this.removedUnloaded.has(event.instance)
+          ) {
+            this.removedUnloaded.add(event.instance)
+            const parent = this.getNodes(event.appId).get(unloadedParent)
+            if (parent && (parent.childCount ?? 0) > 0) {
+              parent.childCount = parent.childCount! - 1
+              const patch: ComponentTreePatch = {
+                op: 'update',
+                id: unloadedParent,
+                changes: { childCount: parent.childCount },
+              }
+              return this.isPatchVisible(event.appId, patch)
+                ? this.commit(event.appId, [patch])
+                : undefined
+            }
+          }
+          if (!record) return
+        }
         const visible = this.getVisibleNodes(event.appId)
         const wasVisible = visible.has(record.id)
         const patches = this.remove(record)
@@ -362,6 +390,8 @@ export class ComponentTreeStore {
     const bounded = Number.isFinite(maxMessageBytes) || Number.isFinite(maxInitialNodes)
     const measureBytes = Number.isFinite(maxMessageBytes)
     const unit = typeof TextEncoder === 'undefined' ? 2 : 1
+    // Minimum possible UTF-8 bytes for a serialized ComponentSnapshot (`{"id":"a","appId":"a","name":"a","updatedAt":0}`).
+    const minNodeBytes = 47 * unit
     let maxDepth = this.budget.maxInitialDepth
     const time = Date.now()
     for (;;) {
@@ -379,6 +409,30 @@ export class ComponentTreeStore {
       const records = this.registry.refreshComponentTree(app.id, {
         maxDepth,
         time,
+        shouldWalkChildren: bounded
+          ? (_parent, children, childDepth) => {
+              const remainingNodes = Number.isFinite(maxInitialNodes)
+                ? Math.max(0, maxInitialNodes - count)
+                : Number.POSITIVE_INFINITY
+              const remainingByBytes = measureBytes
+                ? Math.floor(Math.max(0, maxMessageBytes - bytes) / minNodeBytes)
+                : Number.POSITIVE_INFINITY
+              const maxAllowed = Math.min(remainingNodes, remainingByBytes)
+              if (children.length <= maxAllowed) return true
+              // Count only inspectable children so hidden nodes never trigger a false prune.
+              let visibleChildren = 0
+              for (const child of children) {
+                if (this.registry.isInstanceInspectable(child.instance)) {
+                  if (++visibleChildren > maxAllowed) {
+                    deepestVisited = Math.max(deepestVisited, childDepth)
+                    exceeded = true
+                    return false
+                  }
+                }
+              }
+              return true
+            }
+          : undefined,
         continueAfter: bounded
           ? (record, depth) => {
               deepestVisited = Math.max(deepestVisited, depth)
@@ -442,8 +496,7 @@ export class ComponentTreeStore {
       if (this.registry.getComponentDepth(record) < maxDepth) expanded.add(record.id)
       patches.push(...this.upsert(record))
     }
-    if (reduced) this.trackUnloadedChildren(appId, listed)
-    else this.pruneToVisible(appId)
+    if (!reduced) this.pruneToVisible(appId)
     this.commit(appId, patches)
 
     return {
@@ -1174,6 +1227,7 @@ export class ComponentTreeStore {
     this.expandedNodesByApp.clear()
     this.pendingChildren.clear()
     this.pendingParents = new WeakMap()
+    this.removedUnloaded = new WeakSet()
   }
 
   private componentPath(appId: AppId, componentId: ComponentId): ComponentRecord[] {
@@ -1209,8 +1263,26 @@ export class ComponentTreeStore {
   }
 
   /** Whether a removed component without a record still counts toward a visible parent. */
-  isPendingChild(instance: InstanceRef): boolean {
-    return this.pendingParents.has(instance)
+  isPendingChild(instance: InstanceRef, appId?: AppId, parent?: InstanceRef): boolean {
+    if (this.pendingParents.has(instance)) return true
+    return !!appId && !!this.resolveCollapsedParentId(appId, parent, instance)
+  }
+
+  private resolveCollapsedParentId(
+    appId: AppId,
+    parent: InstanceRef | undefined,
+    instance: InstanceRef | undefined,
+  ): ComponentId | undefined {
+    const parentInstance =
+      parent ??
+      (instance && typeof instance === 'object'
+        ? ((instance as { parent?: InstanceRef | null }).parent ?? undefined)
+        : undefined)
+    if (!parentInstance) return
+    const parentId = this.registry.getComponentId(parentInstance)
+    if (!parentId) return
+    if (!this.isVisible(appId, parentId) || this.getExpandedNodes(appId).has(parentId)) return
+    return parentId
   }
 
   /** Whether a component added under this parent is inserted into the tree right away. */
