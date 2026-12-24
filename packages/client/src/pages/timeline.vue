@@ -322,17 +322,12 @@ onUnmounted(() => {
       </Pane>
 
       <Pane class="h-full min-h-0" min-size="20" :size="apps.length > 1 ? 22 : 25">
-        <div class="h-full min-h-0 flex flex-col p-2">
-          <div
-            class="relative mb-1 min-h-7 w-full shrink-0 flex items-center justify-end border-b border-b-dashed border-base pb-1"
-          >
-            <span
-              v-if="!timelineRecording"
-              class="absolute left-2 top-1/2 -translate-y-1/2 text-xs text-gray-300 dark:text-gray-500"
-            >
-              Not recording
+        <div class="h-full min-h-0 flex flex-col">
+          <div class="panel-toolbar justify-between">
+            <span class="min-w-0 truncate text-xs color-muted">
+              {{ timelineRecording ? 'Recording' : 'Paused' }}
             </span>
-            <div class="flex items-center gap-2 px-1">
+            <div class="flex items-center gap-2">
               <button
                 v-tooltip.bottom-end="
                   timelineRecording
@@ -366,7 +361,7 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <ul class="no-scrollbar m-0 min-h-0 flex-1 list-none overflow-auto p-2">
+          <ul class="no-scrollbar m-0 min-h-0 flex-1 list-none overflow-auto px-1.5 py-1">
             <li
               v-for="layer in layerOptions"
               :key="layer.id"
@@ -546,13 +541,13 @@ onUnmounted(() => {
           </template>
 
           <div v-else class="min-h-0 flex-1 flex items-center justify-center color-muted">
-            <div class="text-center">
-              <div class="mx-auto mb-3 h-10 w-10 flex items-center justify-center">
-                <span class="i-carbon-time text-9 op70" aria-hidden="true" />
+            <div class="px-4 text-center">
+              <span class="i-carbon-time mx-auto mb-2 block text-7 op70" aria-hidden="true" />
+              <div>
+                {{ selectedLayer ? `No events in ${selectedLayer.label}` : 'No events yet' }}
               </div>
-              <div>No events</div>
-              <div v-if="selectedLayer" class="mt-1 text-12px op70">
-                {{ selectedLayer.label }}
+              <div v-if="!timelineRecording" class="mt-1.5 text-xs">
+                Start recording to capture events.
               </div>
             </div>
           </div>

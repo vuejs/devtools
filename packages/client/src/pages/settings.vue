@@ -73,22 +73,22 @@ function setListValue(list: Ref<string[]>, name: string, enabled: boolean) {
 
 <template>
   <div class="h-full w-full overflow-y-auto">
-    <div class="min-h-full px-8 py-6">
-      <div class="mb-5 flex items-center gap-2 text-xl op75">
+    <div class="min-h-full box-border px-5 py-5">
+      <div class="mb-4 flex items-center gap-2 text-xl op75">
         <div class="i-carbon-settings-adjust" />
         <span>DevTools Settings</span>
       </div>
 
       <div
-        class="grid max-w-300 grid-cols-1 gap-x-10 gap-y-3 md:grid-cols-[repeat(auto-fit,minmax(16rem,1fr))]"
+        class="grid max-w-300 grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-[repeat(auto-fit,minmax(16rem,1fr))]"
       >
         <div class="flex flex-col gap-2">
-          <h3 class="text-lg">Tabs</h3>
+          <h3 class="m-0 text-base font-600">Tabs</h3>
 
           <template v-for="[{ name, hidden }, tabs] of categories" :key="name">
             <div
               v-if="tabs.length"
-              class="panel-card flex flex-col gap-1 p-3"
+              class="panel-card border-solid flex flex-col gap-1 p-3"
               :class="hidden ? 'op50 grayscale' : ''"
             >
               <Switch
@@ -102,7 +102,7 @@ function setListValue(list: Ref<string[]>, name: string, enabled: boolean) {
                 </span>
               </Switch>
 
-              <div class="-mx-1 my-1 h-1px border-b border-base op75" />
+              <div class="-mx-1 my-1 border-b border-b-solid border-base" />
 
               <template v-for="tab of tabs" :key="tab.id">
                 <Switch
@@ -169,9 +169,9 @@ function setListValue(list: Ref<string[]>, name: string, enabled: boolean) {
         </div>
 
         <div class="flex flex-col gap-2">
-          <h3 class="text-lg">Appearance</h3>
+          <h3 class="m-0 text-base font-600">Appearance</h3>
 
-          <div class="panel-card flex flex-col gap-2 p-4">
+          <div class="panel-card border-solid flex flex-col gap-2 p-3">
             <div class="flex gap-2">
               <button
                 class="settings-button text-primary-700 dark:text-primary-300"
@@ -183,22 +183,28 @@ function setListValue(list: Ref<string[]>, name: string, enabled: boolean) {
               </button>
             </div>
 
-            <div class="-mx-2 my-1 h-1px border-b border-base op75" />
+            <div class="-mx-2 my-1 border-b border-b-solid border-base" />
 
-            <p>UI Scale</p>
-            <div>
-              <select
-                v-model.number="scale"
-                class="settings-select"
-                :aria-label="`UI Scale: ${scale}`"
-              >
-                <option v-for="[label, value] of scaleOptions" :key="label" :value="value">
-                  {{ label }}
-                </option>
-              </select>
-            </div>
+            <label class="flex items-center gap-3 text-sm">
+              UI Scale
+              <span class="relative inline-flex">
+                <select
+                  v-model.number="scale"
+                  class="settings-select appearance-none pr-7"
+                  :aria-label="`UI Scale: ${scale}`"
+                >
+                  <option v-for="[label, value] of scaleOptions" :key="label" :value="value">
+                    {{ label }}
+                  </option>
+                </select>
+                <span
+                  class="i-carbon-chevron-down pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 color-muted"
+                  aria-hidden="true"
+                />
+              </span>
+            </label>
 
-            <div class="-mx-2 my-1 h-1px border-b border-base op75" />
+            <div class="-mx-2 my-1 border-b border-b-solid border-base" />
 
             <Checkbox v-model="expandSidebar" class="text-sm">
               <span class="op75">Expand Sidebar</span>
@@ -211,7 +217,7 @@ function setListValue(list: Ref<string[]>, name: string, enabled: boolean) {
             </Checkbox>
           </div>
 
-          <h3 class="mt-2 text-lg">Debug</h3>
+          <h3 class="mb-0 mt-3 text-base font-600">Debug</h3>
 
           <div class="flex gap-2">
             <button

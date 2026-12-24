@@ -103,7 +103,7 @@ onUnmounted(() => {
     <Splitpanes v-else class="h-full min-h-0 overflow-hidden" :horizontal="compact">
       <Pane class="h-full min-h-0" min-size="18" :size="compact ? 34 : 28">
         <aside class="h-full min-h-0 flex flex-col bg-#88808005">
-          <label class="h-9.5 shrink-0 flex items-center gap-1.5 px-3.5">
+          <label class="panel-toolbar">
             <span class="i-carbon-search shrink-0 color-muted text-4" aria-hidden="true" />
             <input
               v-model="search"
@@ -117,7 +117,7 @@ onUnmounted(() => {
             <button
               v-for="plugin in filteredPlugins"
               :key="plugin.id"
-              class="w-full min-h-8 flex items-center gap-2 border-0 rounded-0 bg-transparent px-2 py-1 color-inherit hover:bg-active"
+              class="w-full min-h-8 flex items-center gap-2 border-0 rounded-1 bg-transparent px-2 py-1 color-inherit hover:bg-active"
               :class="plugin.id === selectedPluginId ? 'bg-active!' : ''"
               type="button"
               @click="selectPlugin(plugin.id)"
@@ -152,7 +152,7 @@ onUnmounted(() => {
             <Pane class="h-full min-h-0" min-size="28" :size="compact ? 42 : 38">
               <aside class="h-full min-h-0 flex flex-col bg-transparent">
                 <header
-                  class="min-h-15 shrink-0 flex items-center gap-2.5 border-b border-base px-4 py-3"
+                  class="min-h-15 box-border shrink-0 flex items-center gap-2.5 border-b border-b-solid border-base px-4 py-2"
                 >
                   <span class="h-8 w-8 shrink-0 inline-flex items-center justify-center">
                     <img
@@ -175,31 +175,31 @@ onUnmounted(() => {
                 </header>
 
                 <div class="no-scrollbar min-h-0 flex-1 overflow-auto">
-                  <section class="px-4 py-4">
+                  <section class="px-4 py-3">
                     <div
                       class="min-h-6 flex items-center color-muted font-state-field font-500 text-3.5"
                     >
                       Details
                     </div>
                     <dl
-                      class="plugin-info-list m-0 mt-2.5 grid grid-cols-[minmax(7rem,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2.5 font-state-field text-3.5"
+                      class="plugin-info-list m-0 mt-2 grid gap-x-3 gap-y-2 font-state-field text-3.5"
                     >
                       <div class="contents">
-                        <dt class="text-#a3a3a3">ID</dt>
+                        <dt class="color-muted">ID</dt>
                         <dd class="m-0 min-w-0">
                           <code>{{ selectedPlugin.id }}</code>
                         </dd>
                       </div>
 
                       <div v-if="selectedPlugin.packageName" class="contents">
-                        <dt class="text-#a3a3a3">Package</dt>
+                        <dt class="color-muted">Package</dt>
                         <dd class="m-0 min-w-0">
                           <code>{{ selectedPlugin.packageName }}</code>
                         </dd>
                       </div>
 
                       <div v-if="selectedPlugin.homepage" class="contents">
-                        <dt class="text-#a3a3a3">Homepage</dt>
+                        <dt class="color-muted">Homepage</dt>
                         <dd class="m-0 min-w-0">
                           <a
                             class="color-inherit inline-flex items-center gap-0.75 no-underline hover:color-active"
@@ -215,17 +215,17 @@ onUnmounted(() => {
                     </dl>
                   </section>
 
-                  <section class="border-t border-base px-4 py-4">
+                  <section class="border-t border-t-solid border-base px-4 py-3">
                     <div
                       class="min-h-6 flex items-center color-muted font-state-field font-500 text-3.5"
                     >
                       Capabilities
                     </div>
                     <dl
-                      class="plugin-info-list m-0 mt-2.5 grid grid-cols-[minmax(7rem,max-content)_minmax(0,1fr)] gap-x-4 gap-y-2.5 font-state-field text-3.5"
+                      class="plugin-info-list m-0 mt-2 grid gap-x-3 gap-y-2 font-state-field text-3.5"
                     >
                       <div class="contents">
-                        <dt class="text-#a3a3a3">Custom inspectors</dt>
+                        <dt class="color-muted">Custom inspectors</dt>
                         <dd class="m-0 min-w-0">
                           <span
                             v-if="selectedInspectors.length"
@@ -240,7 +240,7 @@ onUnmounted(() => {
                       </div>
 
                       <div class="contents">
-                        <dt class="text-#a3a3a3">Timeline layers</dt>
+                        <dt class="color-muted">Timeline layers</dt>
                         <dd class="m-0 min-w-0">
                           <span
                             v-if="selectedTimelineLayers.length"
@@ -255,7 +255,7 @@ onUnmounted(() => {
                       </div>
 
                       <div class="contents">
-                        <dt class="text-#a3a3a3">Settings</dt>
+                        <dt class="color-muted">Settings</dt>
                         <dd class="m-0 min-w-0">{{ selectedSettingEntries.length }}</dd>
                       </div>
                     </dl>
@@ -289,6 +289,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.plugin-info-list {
+  grid-template-columns: min(10rem, 50%) minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 780px) {
   .plugin-info-list {
     grid-template-columns: minmax(0, 1fr);

@@ -206,7 +206,7 @@ function getStateValueClass(value: EncodedValue): string {
 <template>
   <div>
     <div
-      class="group/state-row font-state-field min-w-0 flex items-center text-3.5 hover:bg-active"
+      class="group/state-row font-state-field min-w-0 min-h-5.5 flex items-center rounded-1 text-3.5 hover:bg-active"
       :class="[
         hasExpandableEntry ? 'cursor-pointer' : 'cursor-default',
         isEditingStateEntry(entry) ? 'bg-active' : '',
@@ -288,7 +288,7 @@ function getStateValueClass(value: EncodedValue): string {
         </span>
         <span
           v-if="shouldShowEntryStateTypeName(entry)"
-          class="ml-1 shrink-0 text-neutral-500 text-11px dark:text-neutral-500"
+          class="ml-1.5 shrink-0 rounded-sm bg-active px-1 color-muted text-11px leading-4"
         >
           ({{ getEntryStateTypeName(entry) }})
         </span>
