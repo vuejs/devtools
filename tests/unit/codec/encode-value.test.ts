@@ -24,6 +24,35 @@ describe('encodeValue', () => {
     expect(Object.hasOwn(value, 2)).toBe(false)
   })
 
+  it('isolates a throwing array getter to its own preview entry', () => {
+    const value = [0, 1, 2]
+    Object.defineProperty(value, 1, {
+      get() {
+        throw new Error('unavailable')
+      },
+    })
+
+    expect(encodeValue(value, { entryOffset: 1, maxEntries: 2 })).toMatchObject({
+      kind: 'array',
+      preview: [
+        { key: '1', value: { kind: 'error', name: 'Error', message: 'unavailable' } },
+        { key: '2', value: { kind: 'number', value: 2 } },
+      ],
+    })
+  })
+
+  it('reads array getters through the proxy get trap', () => {
+    const target = Object.defineProperty([''], 0, { get: () => 'internal' })
+    const value = new Proxy(target, {
+      get: (target, key, receiver) => (key === '0' ? 'public' : Reflect.get(target, key, receiver)),
+    })
+
+    expect(encodeValue(value)).toMatchObject({
+      kind: 'array',
+      preview: [{ key: '0', value: { kind: 'string', value: 'public' } }],
+    })
+  })
+
   it('keeps sparse array preview keys aligned with the requested offset', () => {
     const value: unknown[] = []
     value.length = 5

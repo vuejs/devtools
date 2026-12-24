@@ -167,17 +167,23 @@ function encodeReference(value: object, handle: ValueHandle, state: EncodeState)
     return { kind: 'error', name: value.name, message: value.message, stack: value.stack }
 
   if (Array.isArray(value)) {
-    const offset = state.entryOffset
+    const preview: ValueEntry[] = []
+    const length = value.length
+    if (state.depth < state.maxDepth) {
+      const end = Math.min(length, state.entryOffset + state.maxEntries)
+      for (let index = state.entryOffset; index < end; index++) {
+        const key = String(index)
+        try {
+          preview.push({ key, value: encode(value[index], nextState(state)) })
+        } catch (error) {
+          preview.push({ key, value: toSerializationFailure(error) })
+        }
+      }
+    }
     return {
       kind: 'array',
-      length: value.length,
-      preview:
-        state.depth >= state.maxDepth
-          ? []
-          : Array.from(value.slice(offset, offset + state.maxEntries), (item, index) => ({
-              key: String(index + offset),
-              value: encode(item, nextState(state)),
-            })),
+      length,
+      preview,
       handle,
     }
   }
