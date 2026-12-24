@@ -1,3 +1,9 @@
+import {
+  isComputedRef,
+  isUnaccessedComputed,
+  NOT_ACCESSED_COMPUTED_DISPLAY,
+  readCachedComputedValue,
+} from '../../codec'
 import type {
   ReactivityGraphNodeType,
   ReactivityGraphSnapshot,
@@ -142,6 +148,9 @@ function upsertReactivityRelationship(
   })
 }
 
+const MAX_DEPENDENCY_LINKS = 200
+const UNACCESSED_COMPUTED = Symbol('unaccessed-computed')
+
 function collectReactivityDependencies(
   source: TraceObject,
   type: 'deps' | 'subs',
@@ -152,7 +161,11 @@ function collectReactivityDependencies(
   const head = type === 'subs' ? readSubscribersHead(source) : readDepsHead(source)
   const seen = new Set<DependencyLink>()
 
-  for (let link = head; link && !seen.has(link); link = link[nextKey]) {
+  for (
+    let link = head;
+    link && !seen.has(link) && dependencies.length < MAX_DEPENDENCY_LINKS;
+    link = link[nextKey]
+  ) {
     seen.add(link)
 
     const reference = asTraceObject(readUnknownProperty(link, itemKey))
@@ -273,6 +286,10 @@ function readDepsHead(source: TraceObject): DependencyLink | undefined {
 }
 
 function readReactivityValue(reference: object): unknown {
+  if (isComputedRef(reference)) {
+    if (isUnaccessedComputed(reference)) return UNACCESSED_COMPUTED
+    return readCachedComputedValue(reference)
+  }
   const record = reference as TraceObject
   return hasOwn(record, 'value')
     ? readObjectValue(record, 'value')
@@ -302,6 +319,7 @@ function formatReactivityKey(value: unknown): string {
 }
 
 function formatReactivityValue(value: unknown): string {
+  if (value === UNACCESSED_COMPUTED) return NOT_ACCESSED_COMPUTED_DISPLAY
   if (typeof value === 'undefined') return 'undefined'
   if (value == null) return String(value)
   if (typeof value === 'string') return `"${truncate(value, 80)}"`

@@ -49,6 +49,8 @@ export interface LegacyComponentStateEntry {
   raw?: string
 }
 
+const MAX_COLLECTION_SNAPSHOT_SIZE = 2_000
+
 const MAX_HANDLE_SCOPES = 8
 
 export class ComponentStateCollector {
@@ -272,11 +274,20 @@ export class ComponentStateCollector {
       target,
       pageOptions,
       () => {
-        // Snapshot Map/Set membership once so each page slices rather than re-walking the collection.
-        const mapEntries = value instanceof Map ? Array.from(value) : undefined
-        const setItems = value instanceof Set ? Array.from(value) : undefined
+        // Snapshot small Map/Set membership once for stable pagination; for huge
+        // collections slice lazily via iteration so opening page 1 stays O(pageSize).
+        const mapValue = value instanceof Map ? (value as Map<unknown, unknown>) : undefined
+        const setValue = !mapValue && value instanceof Set ? (value as Set<unknown>) : undefined
+        const mapEntries =
+          mapValue && mapValue.size <= MAX_COLLECTION_SNAPSHOT_SIZE
+            ? Array.from(mapValue)
+            : undefined
+        const setItems =
+          setValue && setValue.size <= MAX_COLLECTION_SNAPSHOT_SIZE
+            ? Array.from(setValue)
+            : undefined
         const objectKeys =
-          value && typeof value === 'object' && !Array.isArray(value) && !mapEntries && !setItems
+          value && typeof value === 'object' && !Array.isArray(value) && !mapValue && !setValue
             ? safeOwnEnumerableStringKeys(value)
             : undefined
         const encodeOptions = {
@@ -288,15 +299,23 @@ export class ComponentStateCollector {
         const encode = (offset: number, limit: number) => {
           if (typeof value === 'string')
             return { kind: 'string' as const, value: value.slice(offset, offset + limit) }
-          if (mapEntries || setItems) {
-            const slice = mapEntries
-              ? new Map(mapEntries.slice(offset, offset + limit))
-              : new Set(setItems!.slice(offset, offset + limit))
+          if (mapValue || setValue) {
+            const slice = mapValue
+              ? new Map(
+                  mapEntries
+                    ? mapEntries.slice(offset, offset + limit)
+                    : sliceIterable(mapValue, offset, limit),
+                )
+              : new Set(
+                  setItems
+                    ? setItems.slice(offset, offset + limit)
+                    : sliceIterable(setValue!, offset, limit),
+                )
             const encoded = encodeValue(slice, { ...encodeOptions, maxEntries: limit })
             if (encoded.kind === 'map' || encoded.kind === 'set') {
               if (encoded.handle) this.handles.delete(encoded.handle)
               encoded.handle = this.handles.getOrCreate(value as object, scope)
-              encoded.size = (mapEntries ?? setItems)!.length
+              encoded.size = (mapEntries ?? setItems)?.length ?? (mapValue ?? setValue)!.size
               if (encoded.kind === 'set')
                 encoded.preview = encoded.preview.map((entry, index) => ({
                   key: String(offset + index),
@@ -315,7 +334,8 @@ export class ComponentStateCollector {
         const total = (() => {
           if (typeof value === 'string') return value.length
           if (Array.isArray(value)) return value.length
-          if (mapEntries || setItems) return (mapEntries ?? setItems)!.length
+          if (mapValue || setValue)
+            return (mapEntries ?? setItems)?.length ?? (mapValue ?? setValue)!.size
           const summary = encode(0, 0)
           return summary.kind === 'object' ? summary.entries : 1
         })()
@@ -663,4 +683,17 @@ function stateScopeKey(componentId: string): string {
 function normalizeMaxEntries(value: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback
   return Math.max(1, Math.min(Math.floor(value), 5000))
+}
+
+function sliceIterable<T>(iterable: Iterable<T>, offset: number, limit: number): T[] {
+  const result: T[] = []
+  if (limit <= 0) return result
+  let index = 0
+  const end = offset + limit
+  for (const item of iterable) {
+    if (index >= end) break
+    if (index >= offset) result.push(item)
+    index++
+  }
+  return result
 }
