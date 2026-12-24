@@ -1,5 +1,5 @@
 import { createComponentSnapshot } from './component-snapshot'
-import { getRootNodesFromInstance } from './component-inspector'
+import { getFirstInspectableRootNode, getRootNodesFromInstance } from './component-inspector'
 import type {
   AppSnapshot,
   ComponentTreeNodeTag,
@@ -813,7 +813,7 @@ function readComponentDomOrder(
   instance: object,
   cache: ComponentDomOrderCache,
 ): number[] | undefined {
-  const firstNode = getRootNodesFromInstance(instance).find(isInspectableNode)
+  const firstNode = getFirstInspectableRootNode(instance)
   const firstElement = toElement(firstNode)
   if (!firstElement?.parentElement) return [-1]
 
@@ -968,14 +968,6 @@ function isBeingDestroyed(instance: object): boolean {
     readBooleanProperty(instance, 'isUnmounted') === true ||
     readBooleanProperty(instance, 'isUnmounting') === true ||
     readBooleanProperty(instance, '_isBeingDestroyed') === true
-  )
-}
-
-function isInspectableNode(value: Node | undefined): value is Node {
-  return (
-    typeof Node !== 'undefined' &&
-    !!value &&
-    (value.nodeType === Node.ELEMENT_NODE || value.nodeType === Node.TEXT_NODE)
   )
 }
 
