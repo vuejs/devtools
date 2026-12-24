@@ -18,7 +18,7 @@ export interface ValueEntry {
 export type EncodedValue =
   | { kind: 'null' | 'undefined' }
   | { kind: 'boolean'; value: boolean }
-  | { kind: 'number'; value: number | 'NaN' | 'Infinity' | '-Infinity' }
+  | { kind: 'number'; value: number | '-0' | 'NaN' | 'Infinity' | '-Infinity' }
   | { kind: 'string'; value: string; truncated?: boolean; length?: number }
   | { kind: 'bigint'; value: string }
   | { kind: 'symbol'; description: string }
@@ -108,6 +108,7 @@ function encodeUnsafe(value: unknown, state: EncodeState): EncodedValue {
   if (typeof value === 'boolean') return { kind: 'boolean', value }
 
   if (typeof value === 'number') {
+    if (Object.is(value, -0)) return { kind: 'number', value: '-0' }
     if (Number.isNaN(value)) return { kind: 'number', value: 'NaN' }
     if (value === Number.POSITIVE_INFINITY) return { kind: 'number', value: 'Infinity' }
     if (value === Number.NEGATIVE_INFINITY) return { kind: 'number', value: '-Infinity' }

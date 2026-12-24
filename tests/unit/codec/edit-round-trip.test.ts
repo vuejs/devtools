@@ -31,6 +31,7 @@ describe('typed edit codec round-trip', () => {
     ['Infinity', Number.POSITIVE_INFINITY],
     ['-Infinity', Number.NEGATIVE_INFINITY],
     ['zero', 0],
+    ['negative zero', -0],
     ['float', -1.5],
     ['large integer', 9007199254740991],
   ])('round-trips %s numbers', (_label, value) => {

@@ -39,7 +39,20 @@ export function createDevtoolsRpcClient(
 
   const query = <T>(request: RuntimeQuery): Promise<T> =>
     rpc.$call(DEVTOOLS_RPC_QUERY, request) as Promise<T>
-  const command = (request: RuntimeCommand) => rpc.$call(DEVTOOLS_RPC_COMMAND, request)
+  const command = (request: RuntimeCommand) => {
+    // Chrome runtime ports serialize -0 as 0. Keep the sign separate from the user value.
+    const payload = request.payload as { value?: unknown } | undefined
+    if (
+      (request.type === 'components:editState' || request.type === 'inspectors:editState') &&
+      Object.is(payload?.value, -0)
+    ) {
+      return rpc.$call(DEVTOOLS_RPC_COMMAND, {
+        ...request,
+        payload: { ...payload, valueIsNegativeZero: true },
+      })
+    }
+    return rpc.$call(DEVTOOLS_RPC_COMMAND, request)
+  }
 
   return {
     query: query as RuntimeRequests['query'],
