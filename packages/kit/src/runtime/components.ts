@@ -128,8 +128,15 @@ export class ComponentTreeStore {
         const visible = this.getVisibleNodes(event.appId)
         const wasVisible = visible.has(record.id)
         const patches = this.remove(record)
+        const expanded = this.getExpandedNodes(event.appId)
+        for (const patch of patches) {
+          if (patch.op === 'remove') {
+            visible.delete(patch.id)
+            expanded.delete(patch.id)
+          }
+        }
         visible.delete(record.id)
-        this.getExpandedNodes(event.appId).delete(record.id)
+        expanded.delete(record.id)
         return this.commit(
           event.appId,
           wasVisible
@@ -159,28 +166,97 @@ export class ComponentTreeStore {
     includeAncestors = false,
   ): ComponentTreeSnapshot {
     const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
-    if (!app) return { appId, version: 0, nodes: [] }
+    if (!app?.rootInstance) return { appId: app?.id ?? appId, version: 0, nodes: [] }
     const query = typeof needle === 'string' ? needle.toLowerCase() : needle
     const nodes = new Map<ComponentId, ComponentSnapshot>()
+    const seen = new Set<InstanceRef>()
+    const domOrder = new ComponentDomOrderCache()
+    const time = Date.now()
     let hits = 0
-    this.registry.refreshComponentTree(app.id, {
-      continueAfter: (record) => {
-        if (record.hidden) return true
-        if (
-          typeof query === 'function'
-            ? query(record)
-            : record.name.toLowerCase().includes(query) ||
-              record.file?.toLowerCase().includes(query)
-        ) {
+
+    interface SearchFrame {
+      instance: InstanceRef
+      parent: SearchFrame | undefined
+      inactive?: boolean
+      tags?: ComponentSnapshot['tags']
+      renderKey?: unknown
+    }
+
+    const materializeChain = (frame: SearchFrame): ComponentRecord | undefined => {
+      const chain: SearchFrame[] = []
+      let current: SearchFrame | undefined = frame
+      while (current) {
+        chain.push(current)
+        current = current.parent
+      }
+      let parentRecord: ComponentRecord | undefined
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const entry = chain[i]!
+        parentRecord = this.registry.ensureComponent(
+          app.id,
+          entry.instance,
+          entry.parent?.instance,
+          time,
+          undefined,
+          {
+            inactive: entry.inactive,
+            tags: entry.tags,
+            renderKey: entry.renderKey,
+          },
+          domOrder,
+        )
+        if (!parentRecord) return
+      }
+      return parentRecord
+    }
+
+    const stack: SearchFrame[] = [{ instance: app.rootInstance, parent: undefined }]
+    while (stack.length && hits < limit) {
+      const frame = stack.pop()!
+      if (seen.has(frame.instance) || !this.registry.isInstanceInspectable(frame.instance)) continue
+      seen.add(frame.instance)
+
+      let matched = false
+      if (typeof query === 'function') {
+        const parentId = frame.parent
+          ? this.registry.getComponentId(frame.parent.instance)
+          : undefined
+        const candidate = this.registry.readLightweightSnapshot(app, frame.instance, parentId, {
+          inactive: frame.inactive,
+          tags: frame.tags,
+          renderKey: frame.renderKey,
+        })
+        matched = query(candidate)
+      } else {
+        const { name, file } = this.registry.readInstanceNameAndFile(frame.instance)
+        matched =
+          name.toLowerCase().includes(query) || (file?.toLowerCase().includes(query) ?? false)
+      }
+
+      if (matched) {
+        const record = materializeChain(frame)
+        if (record && !record.hidden) {
           const path = includeAncestors ? this.componentPath(app.id, record.id) : [record]
           for (const entry of path) {
             if (!nodes.has(entry.id)) nodes.set(entry.id, this.toSnapshot(entry))
           }
-          return ++hits < limit
+          if (++hits >= limit) break
         }
-        return true
-      },
-    })
+      }
+
+      const children = this.registry.getLiveInstanceChildren(frame.instance)
+      for (let i = children.length - 1; i >= 0; i--) {
+        const child = children[i]!
+        stack.push({
+          instance: child.instance,
+          parent: frame,
+          inactive: frame.inactive || child.inactive,
+          tags: child.tags,
+          renderKey: child.renderKey,
+        })
+      }
+    }
+
     return { appId: app.id, version: this.appVersions.get(app.id) ?? 0, nodes: [...nodes.values()] }
   }
 
@@ -284,6 +360,8 @@ export class ComponentTreeStore {
     if (this.budget.maxExpandedDepth < this.budget.maxInitialDepth)
       maxInitialNodes = Number.POSITIVE_INFINITY
     const bounded = Number.isFinite(maxMessageBytes) || Number.isFinite(maxInitialNodes)
+    const measureBytes = Number.isFinite(maxMessageBytes)
+    const unit = typeof TextEncoder === 'undefined' ? 2 : 1
     let maxDepth = this.budget.maxInitialDepth
     const time = Date.now()
     for (;;) {
@@ -291,6 +369,13 @@ export class ComponentTreeStore {
       let bytes = 0
       let exceeded = false
       let deepestVisited = 0
+      const measureBatch: ComponentSnapshot[] = []
+      const flushBatch = () => {
+        if (!measureBatch.length) return
+        // Subtract array brackets and separating commas to stay a strict lower bound.
+        bytes += measureRuntimeMessageBytes(measureBatch) - unit * (measureBatch.length + 1)
+        measureBatch.length = 0
+      }
       const records = this.registry.refreshComponentTree(app.id, {
         maxDepth,
         time,
@@ -303,14 +388,24 @@ export class ComponentTreeStore {
                 exceeded = true
                 return false
               }
-              // Child counts can shrink while upserting hidden children. Excluding
-              // them and the envelope gives a lower bound, never a false overflow.
-              bytes += measureRuntimeMessageBytes(this.toSnapshot(record, false))
-              exceeded = bytes > maxMessageBytes
-              return !exceeded
+              if (measureBytes) {
+                // Child counts can shrink while upserting hidden children. Excluding
+                // them and the envelope gives a lower bound, never a false overflow.
+                measureBatch.push(this.toSnapshot(record, false))
+                if (measureBatch.length >= 64) {
+                  flushBatch()
+                  exceeded = bytes > maxMessageBytes
+                  return !exceeded
+                }
+              }
+              return true
             }
           : undefined,
       })
+      if (!exceeded && measureBytes) {
+        flushBatch()
+        exceeded = bytes > maxMessageBytes
+      }
       if (!exceeded || maxDepth === 0) {
         const snapshot = this.materializeSnapshot(app.id, records, maxDepth)
         if (maxDepth < this.budget.maxInitialDepth) snapshot.truncated = true
@@ -1294,8 +1389,10 @@ export class ComponentTreeStore {
     const children = this.getChildren(record.appId)
     const queue = [record.id]
 
-    for (const id of queue) {
-      queue.push(...(children.get(id) ?? []))
+    for (let i = 0; i < queue.length; i++) {
+      const childIds = children.get(queue[i]!)
+      if (!childIds) continue
+      for (const childId of childIds) queue.push(childId)
     }
 
     for (const id of queue.reverse()) {

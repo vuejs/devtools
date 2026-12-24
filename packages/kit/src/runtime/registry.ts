@@ -609,19 +609,54 @@ export class RuntimeRegistry {
   }
 
   getComponentChildren(record: ComponentRecord): WalkedComponentChild[] {
-    const children = this.getInstanceChildren(record.instance)
-    if (isKeepAlive(record.instance)) {
+    return this.getLiveInstanceChildren(record.instance)
+  }
+
+  getLiveInstanceChildren(instance: InstanceRef): WalkedComponentChild[] {
+    const children = this.getInstanceChildren(instance)
+    if (isKeepAlive(instance)) {
       const all = children.slice()
       const active = new Set(children.map((child) => child.instance))
-      for (const instance of getKeepAliveCachedInstances(record.instance)) {
-        if (active.has(instance) || isBeingDestroyed(instance) || isComponentHidden(instance))
-          continue
-        active.add(instance)
-        all.push({ instance, inactive: true })
+      for (const cached of getKeepAliveCachedInstances(instance)) {
+        if (active.has(cached) || isBeingDestroyed(cached) || isComponentHidden(cached)) continue
+        active.add(cached)
+        all.push({ instance: cached, inactive: true })
       }
       return all
     }
     return children
+  }
+
+  isInstanceInspectable(instance: InstanceRef): boolean {
+    return !isBeingDestroyed(instance) && !isComponentHidden(instance)
+  }
+
+  readInstanceNameAndFile(instance: InstanceRef): { name: string; file?: string } {
+    return {
+      name: readComponentName(instance),
+      file: readComponentFile(instance),
+    }
+  }
+
+  readLightweightSnapshot(
+    app: AppRecord,
+    instance: InstanceRef,
+    parentId: ComponentId | undefined,
+    overrides: { inactive?: boolean; tags?: ComponentTreeNodeTag[]; renderKey?: unknown } = {},
+  ): ComponentSnapshot {
+    const id = this.getComponentId(instance) ?? createComponentId(app.id, readUid(instance) ?? '')
+    return {
+      id,
+      appId: app.id,
+      parentId,
+      name: readComponentName(instance),
+      file: readComponentFile(instance),
+      renderKey: readComponentRenderKey(instance, overrides.renderKey),
+      inactive: overrides.inactive ?? isComponentInactive(instance),
+      isFragment: isFragmentComponent(instance, app),
+      tags: readComponentTags(instance, app, overrides.tags),
+      updatedAt: 0,
+    }
   }
 
   // A single VNode can contain tens of thousands of siblings. Keep the
