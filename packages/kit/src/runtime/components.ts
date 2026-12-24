@@ -182,14 +182,17 @@ export class ComponentTreeStore {
       renderKey?: unknown
     }
 
+    const materialized = new Map<SearchFrame, ComponentRecord>()
     const materializeChain = (frame: SearchFrame): ComponentRecord | undefined => {
+      const existing = materialized.get(frame)
+      if (existing) return existing
       const chain: SearchFrame[] = []
       let current: SearchFrame | undefined = frame
-      while (current) {
+      while (current && !materialized.has(current)) {
         chain.push(current)
         current = current.parent
       }
-      let parentRecord: ComponentRecord | undefined
+      let parentRecord = current ? materialized.get(current) : undefined
       for (let i = chain.length - 1; i >= 0; i--) {
         const entry = chain[i]!
         parentRecord = this.registry.ensureComponent(
@@ -206,6 +209,7 @@ export class ComponentTreeStore {
           domOrder,
         )
         if (!parentRecord) return
+        materialized.set(entry, parentRecord)
       }
       return parentRecord
     }
