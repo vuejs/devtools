@@ -13,6 +13,11 @@ import {
 } from '../composables/component-tree-preferences'
 import { useComponentTreeSearch, useDevtoolsClient } from '../composables/devtools-client'
 import { useDevtoolsSettings } from '../composables/settings'
+import {
+  canReloadChromeInspectedTab,
+  reloadChromeInspectedTab,
+  requestChromeTabDetection,
+} from '../utils/chrome'
 
 interface ComponentPageAction {
   icon: string
@@ -34,6 +39,7 @@ const {
   componentInspecting,
   componentState,
   componentStateLoading,
+  connected,
   error,
   expandComponentTreeNode,
   isComponentTreeNodeExpanding,
@@ -44,6 +50,7 @@ const {
   openSelectedComponentInEditor,
   openInEditorAvailable,
   persistSelectedComponent,
+  refreshData,
   scrollToSelectedComponent,
   restorePreferredComponent,
   selectComponent: setSelectedComponent,
@@ -55,6 +62,7 @@ const {
   unhighlightComponent,
 } = useDevtoolsClient()
 const { settings } = useDevtoolsSettings()
+const isChromeDevtoolsPanel = canReloadChromeInspectedTab()
 const container = ref<HTMLElement>()
 const horizontal = ref(false)
 const isTreeMounted = ref(false)
@@ -171,6 +179,13 @@ const componentStateActions = computed<ComponentPageAction[]>(() => {
       ariaLabel: 'Open component source in editor',
       run: openComponentInEditor,
     })
+  } else if (component.file) {
+    actions.push({
+      icon: 'i-carbon-copy',
+      tooltip: 'Copy file path',
+      ariaLabel: 'Copy component file path',
+      run: copyComponentFilePath,
+    })
   }
 
   actions.push({
@@ -229,6 +244,21 @@ async function inspectComponentDom() {
 
 async function openComponentInEditor() {
   await runComponentAction(openSelectedComponentInEditor)
+}
+
+async function copyComponentFilePath() {
+  const file = selectedComponent.value?.file
+  if (!file || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return
+  await runComponentAction(() => navigator.clipboard.writeText(file))
+}
+
+function recheckConnection() {
+  requestChromeTabDetection()
+  void refreshData()
+}
+
+function reloadInspectedTab() {
+  reloadChromeInspectedTab()
 }
 
 async function showComponentRenderCode() {
@@ -324,7 +354,31 @@ onUnmounted(() => {
           @leave="() => void unhighlightComponent()"
           @select="(componentId) => void selectComponent(componentId)"
           @toggle-favorite="toggleComponentFavorite"
-        />
+        >
+          <template v-if="!connected && !error" #empty>
+            <div class="flex flex-col items-center gap-3">
+              <span>Disconnected · waiting for Vue runtime</span>
+              <div class="flex items-center justify-center gap-2">
+                <button
+                  class="settings-button settings-button-primary"
+                  type="button"
+                  @click="recheckConnection"
+                >
+                  <span class="i-carbon-renew" aria-hidden="true" />
+                  Check again
+                </button>
+                <button
+                  v-if="isChromeDevtoolsPanel"
+                  class="settings-button"
+                  type="button"
+                  @click="reloadInspectedTab"
+                >
+                  Reload tab
+                </button>
+              </div>
+            </div>
+          </template>
+        </InspectorTree>
       </Pane>
 
       <Pane class="h-full min-h-0" min-size="28">

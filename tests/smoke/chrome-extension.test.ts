@@ -55,11 +55,14 @@ describe('Chrome MV3 extension smoke test', () => {
           }
         ).__VUE_DEVTOOLS_EXTENSION_STATE__,
     )
-    const popup = await serviceWorker.evaluate(async (pageUrl) => {
+    const { badge, popup } = await serviceWorker.evaluate(async (pageUrl) => {
       const chromeApi = (
         globalThis as typeof globalThis & {
           chrome: {
-            action: { getPopup(options: { tabId: number }): Promise<string> }
+            action: {
+              getBadgeText(options: { tabId: number }): Promise<string>
+              getPopup(options: { tabId: number }): Promise<string>
+            }
             tabs: { query(options: object): Promise<Array<{ id?: number; url?: string }>> }
           }
         }
@@ -67,12 +70,16 @@ describe('Chrome MV3 extension smoke test', () => {
       const tabs = await chromeApi.tabs.query({})
       const tab = tabs.find((candidate) => candidate.url === pageUrl)
       if (tab?.id == null) throw new Error(`Unable to find fixture tab: ${pageUrl}`)
-      return await chromeApi.action.getPopup({ tabId: tab.id })
+      return {
+        badge: await chromeApi.action.getBadgeText({ tabId: tab.id }),
+        popup: await chromeApi.action.getPopup({ tabId: tab.id }),
+      }
     }, page.url())
 
     expect(detection).toMatchObject({ installed: true, vueDetected: true })
     expect(page.frames()).toHaveLength(2)
-    expect(popup).toContain('/app/popups/disabled.html')
+    expect(popup).toContain('/app/popups/popup.html')
+    expect(badge).toBe('!')
 
     await page.reload()
     await waitForVueDetection(page)
@@ -122,17 +129,17 @@ describe('Chrome MV3 extension smoke test', () => {
         return await chromeApi.action.getPopup({ tabId: tab.id })
       }, page.url())
 
-    await expect.poll(getPopup, { timeout: 5_000 }).toContain('/app/popups/disabled.html')
+    await expect.poll(getPopup, { timeout: 5_000 }).toContain('/app/popups/popup.html')
 
     await page.evaluate(() => history.pushState({}, '', '/routed'))
     await page.waitForTimeout(1_000)
-    await expect.poll(getPopup, { timeout: 5_000 }).toContain('/app/popups/disabled.html')
+    await expect.poll(getPopup, { timeout: 5_000 }).toContain('/app/popups/popup.html')
 
     await page.evaluate(() => {
       location.hash = '#section'
     })
     await page.waitForTimeout(1_000)
-    await expect.poll(getPopup, { timeout: 5_000 }).toContain('/app/popups/disabled.html')
+    await expect.poll(getPopup, { timeout: 5_000 }).toContain('/app/popups/popup.html')
 
     await page.close()
   })
@@ -174,7 +181,7 @@ describe('Chrome MV3 extension smoke test', () => {
     for (let round = 0; round < 2; round++) {
       const panel = await context.newPage()
       await panel.goto(
-        `chrome-extension://${new URL(serviceWorker.url()).host}/app/popups/not-found.html`,
+        `chrome-extension://${new URL(serviceWorker.url()).host}/app/popups/popup.html`,
       )
       await panel.evaluate(
         (name) => {

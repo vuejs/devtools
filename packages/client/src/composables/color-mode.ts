@@ -1,4 +1,5 @@
 import { onMounted, onUnmounted, ref } from 'vue'
+import { getChromeDevtoolsPanels } from '../utils/chrome'
 
 type ColorScheme = 'dark' | 'light'
 
@@ -8,6 +9,7 @@ export function useDevtoolsColorMode() {
   const dark = ref(false)
   let colorSchemeMedia: MediaQueryList | undefined
   let hostThemeObserver: MutationObserver | undefined
+  let chromeThemeListener: ((themeName: string) => void) | undefined
 
   function applyColorScheme(scheme: ColorScheme, options: { persist?: boolean } = {}) {
     dark.value = scheme === 'dark'
@@ -43,12 +45,24 @@ export function useDevtoolsColorMode() {
     window.addEventListener('storage', onStorageChange)
 
     hostThemeObserver = observeHostTheme(syncColorMode)
+
+    const chromePanels = getChromeDevtoolsPanels()
+    if (chromePanels?.onThemeChanged?.addListener) {
+      chromeThemeListener = () => {
+        if (readStoredColorScheme()) return
+        syncColorMode()
+      }
+      chromePanels.onThemeChanged.addListener(chromeThemeListener)
+    }
   })
 
   onUnmounted(() => {
     colorSchemeMedia?.removeEventListener('change', onSystemColorSchemeChange)
     window.removeEventListener('storage', onStorageChange)
     hostThemeObserver?.disconnect()
+
+    if (chromeThemeListener)
+      getChromeDevtoolsPanels()?.onThemeChanged?.removeListener?.(chromeThemeListener)
   })
 
   return {
@@ -79,18 +93,25 @@ function writeStoredColorScheme(scheme: ColorScheme) {
 
 function resolveHostColorScheme(): ColorScheme | undefined {
   const hostDocument = getHostDocument()
-  if (!hostDocument) return undefined
+  if (hostDocument) {
+    for (const element of [hostDocument.documentElement, hostDocument.body]) {
+      if (!element) continue
 
-  for (const element of [hostDocument.documentElement, hostDocument.body]) {
-    if (!element) continue
+      if (element.classList.contains('dark')) return 'dark'
+      if (element.classList.contains('light')) return 'light'
 
-    if (element.classList.contains('dark')) return 'dark'
-    if (element.classList.contains('light')) return 'light'
-
-    const theme = element.getAttribute('data-theme')
-    if (isColorScheme(theme)) return theme
+      const theme = element.getAttribute('data-theme')
+      if (isColorScheme(theme)) return theme
+    }
   }
 
+  return resolveChromeDevtoolsColorScheme()
+}
+
+function resolveChromeDevtoolsColorScheme(): ColorScheme | undefined {
+  const themeName = getChromeDevtoolsPanels()?.themeName
+  if (themeName === 'dark') return 'dark'
+  if (themeName === 'default') return 'light'
   return undefined
 }
 

@@ -4,10 +4,12 @@ import { RouterLink } from 'vue-router'
 import { useDevtoolsClient } from '../../composables/devtools-client'
 import { useDevtoolsColorMode } from '../../composables/color-mode'
 import { useDevtoolsSettings } from '../../composables/settings'
+import { canReloadChromeInspectedTab, reloadChromeInspectedTab } from '../../utils/chrome'
 
 const { apps, selectApp, selectedAppId } = useDevtoolsClient()
 const { dark, setDarkMode } = useDevtoolsColorMode()
 const { settings } = useDevtoolsSettings()
+const isChromeDevtoolsPanel = canReloadChromeInspectedTab()
 
 const expandSidebar = computed({
   get: () => settings.expandSidebar,
@@ -23,7 +25,11 @@ const selectedAppValue = computed({
   },
 })
 
-function refreshPage() {
+function reloadTab() {
+  if (!reloadChromeInspectedTab()) window.location.reload()
+}
+
+function reloadPanel() {
   window.location.reload()
 }
 </script>
@@ -71,7 +77,22 @@ function refreshPage() {
         </option>
       </select>
 
-      <button class="settings-button" type="button" @click="refreshPage">
+      <button v-if="isChromeDevtoolsPanel" class="settings-button" type="button" @click="reloadTab">
+        <span class="i-carbon-renew" aria-hidden="true" />
+        Reload Tab
+      </button>
+
+      <button
+        v-if="isChromeDevtoolsPanel"
+        class="settings-button"
+        type="button"
+        @click="reloadPanel"
+      >
+        <span class="i-carbon-plug" aria-hidden="true" />
+        Reload Panel
+      </button>
+
+      <button v-else class="settings-button" type="button" @click="reloadPanel">
         <span class="i-carbon-renew" aria-hidden="true" />
         Refresh Page
       </button>

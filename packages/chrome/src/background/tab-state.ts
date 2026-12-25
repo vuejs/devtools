@@ -1,5 +1,10 @@
 import type { VueDevtoolsDetectionPayload } from '../shared/detection'
 
+const BADGE_COLOR_ENABLED = '#00895d'
+const BADGE_COLOR_DISABLED = '#d97706'
+const BADGE_TEXT_COLOR = '#ffffff'
+const POPUP_PATH = 'app/popups/popup.html'
+
 const tabDetectionStates = new Map<number, Map<number, VueDevtoolsDetectionPayload>>()
 
 export function updateTabDetectionState(
@@ -16,11 +21,11 @@ export function updateTabDetectionState(
 
 export function resetTabDetectionState(tabId: number): void {
   tabDetectionStates.delete(tabId)
-  // setIcon/setPopup survive navigation. PDF and XML never re-publish detection,
-  // so the previous Vue icon would stay up after the in-memory payload is gone.
+  // setIcon/setPopup/setBadgeText survive navigation. PDF and XML never re-publish
+  // detection, so the previous Vue icon and badge would stay up after reset.
   setAction(tabId, {
+    badgeText: '',
     gray: true,
-    popup: 'not-found.html',
   })
 }
 
@@ -51,24 +56,35 @@ export function mergeDetectionPayloads(
 function applyTabDetectionState(tabId: number, payload: VueDevtoolsDetectionPayload): void {
   if (!payload.vueDetected) {
     setAction(tabId, {
+      badgeText: '',
       gray: true,
-      popup: 'not-found.html',
+    })
+    return
+  }
+
+  if (!payload.devtoolsEnabled) {
+    setAction(tabId, {
+      badgeColor: BADGE_COLOR_DISABLED,
+      badgeText: '!',
+      iconSuffix: getIconSuffix(payload),
     })
     return
   }
 
   setAction(tabId, {
+    badgeColor: payload.appCount > 1 ? BADGE_COLOR_ENABLED : undefined,
+    badgeText: payload.appCount > 1 ? String(payload.appCount) : '',
     iconSuffix: getIconSuffix(payload),
-    popup: `${payload.devtoolsEnabled ? 'enabled' : 'disabled'}${getPopupSuffix(payload)}.html`,
   })
 }
 
 function setAction(
   tabId: number,
   options: {
+    badgeColor?: string
+    badgeText: string
     gray?: boolean
     iconSuffix?: string
-    popup: string
   },
 ): void {
   const suffix = options.gray ? '-gray' : (options.iconSuffix ?? '')
@@ -82,18 +98,26 @@ function setAction(
     tabId,
   })
   void chrome.action.setPopup({
-    popup: chrome.runtime.getURL(`app/popups/${options.popup}`),
+    popup: chrome.runtime.getURL(POPUP_PATH),
     tabId,
   })
+  void chrome.action.setBadgeText?.({
+    tabId,
+    text: options.badgeText,
+  })
+  if (options.badgeColor) {
+    void chrome.action.setBadgeBackgroundColor?.({
+      color: options.badgeColor,
+      tabId,
+    })
+    void chrome.action.setBadgeTextColor?.({
+      color: BADGE_TEXT_COLOR,
+      tabId,
+    })
+  }
 }
 
 function getIconSuffix(payload: VueDevtoolsDetectionPayload): string {
-  if (payload.nuxtDetected) return '.nuxt'
-  if (payload.vitePressDetected) return '.vitepress'
-  return ''
-}
-
-function getPopupSuffix(payload: VueDevtoolsDetectionPayload): string {
   if (payload.nuxtDetected) return '.nuxt'
   if (payload.vitePressDetected) return '.vitepress'
   return ''
