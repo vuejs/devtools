@@ -554,7 +554,9 @@ function getActionButtonClass(action: InspectorTreeAction): string {
       </RecycleScroller>
 
       <div v-else class="color-muted p-6 text-center">
-        {{ emptyText }}
+        <slot name="empty">
+          {{ emptyText }}
+        </slot>
       </div>
     </div>
   </div>
