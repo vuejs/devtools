@@ -87,7 +87,7 @@ describe('component inspector page locator', () => {
     document.body.append(outside)
     const received: string[] = []
     const listeners = new AbortController()
-    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'pointercancel', 'mouseup'])
       document.addEventListener(type, () => received.push(type), { signal: listeners.signal })
     const drag = (from: Element, to: Element) => {
       from.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
@@ -112,8 +112,37 @@ describe('component inspector page locator', () => {
     pointer('pointerup', 2, child)
     expect(received).toEqual(['pointerdown', 'pointerup'])
 
+    // A touch that turns into a scroll ends with pointercancel instead of pointerup.
+    received.length = 0
+    pointer('pointerdown', 3, child)
+    pointer('pointercancel', 3, child)
+    expect(received).toEqual([])
+
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await expect(inspection).resolves.toBeUndefined()
+    listeners.abort()
+  })
+
+  it('keeps the release of a swallowed press after the picker closes', async () => {
+    runtime = createDevtoolsRuntime()
+    const { child } = mountStoppedParentTree(runtime)
+    const received: string[] = []
+    const listeners = new AbortController()
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+      document.addEventListener(type, () => received.push(type), { signal: listeners.signal })
+    const inspection = inspectComponentInPage(runtime)
+
+    child.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
+    child.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await expect(inspection).resolves.toBeUndefined()
+    child.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }))
+    child.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }))
+    expect(received).toEqual([])
+
+    child.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }))
+    child.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }))
+    expect(received).toEqual(['pointerdown', 'pointerup'])
     listeners.abort()
   })
 

@@ -35,7 +35,7 @@ const SIZE_ID = '__vue-devtools-component-inspector__size__'
 const INSPECT_DOM_TARGET = '__VUE_DEVTOOLS_INSPECT_DOM_TARGET__'
 const MAX_EXPOSED_INSTANCES = 5
 const MAX_BOUNDS_NODES = 128
-const PRESS_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup'] as const
+const PRESS_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'pointercancel', 'mouseup'] as const
 
 interface CachedOverlayElements {
   document: Document
@@ -95,7 +95,8 @@ export function inspectComponentInPage(
       inspectedWindow.removeEventListener('mouseover', onMouseOver, true)
       inspectedWindow.removeEventListener('click', onClick, true)
       inspectedWindow.removeEventListener('keydown', onKeyDown, true)
-      for (const type of PRESS_EVENTS) inspectedWindow.removeEventListener(type, onPress, true)
+      // A press swallowed before finishing still owns its release; onPress removes them later.
+      if (!swallowedPresses.size) removePressListeners()
       removeOverlay(inspectedDocument)
 
       if (activeInspection?.cancel === cancel) activeInspection = undefined
@@ -130,17 +131,25 @@ export function inspectComponentInPage(
 
     // Menus open and focus moves on press; swallow press and release like the click.
     // A release is swallowed only when its press was, so the page never gets half a pair.
-    // Pointer pairs are matched by pointerId; mouse events come one pair at a time.
-    const swallowedPresses = new Set<number | 'mouse'>()
+    // Pointer pairs are matched by pointerId (released by pointerup or pointercancel),
+    // mouse pairs by button.
+    const swallowedPresses = new Set<number | string>()
+
+    function removePressListeners() {
+      for (const type of PRESS_EVENTS) inspectedWindow.removeEventListener(type, onPress, true)
+    }
 
     function onPress(event: MouseEvent) {
-      const key = event.type.startsWith('pointer') ? (event as PointerEvent).pointerId : 'mouse'
+      const key = event.type.startsWith('pointer')
+        ? (event as PointerEvent).pointerId
+        : `mouse:${event.button}`
       const isPress = event.type.endsWith('down')
       const swallow = isPress
-        ? Boolean(findComponentRecord(runtime, vaporNodes, event))
+        ? !settled && Boolean(findComponentRecord(runtime, vaporNodes, event))
         : swallowedPresses.has(key)
       if (isPress && swallow) swallowedPresses.add(key)
       else swallowedPresses.delete(key)
+      if (settled && !swallowedPresses.size) removePressListeners()
       if (!swallow) return
 
       event.preventDefault()
