@@ -21,6 +21,7 @@ interface InspectorTreeNode {
 interface InspectorTreeRow extends InspectorTreeNode {
   depth: number
   parentId?: string
+  rowKey: string
   hasChildren: boolean
   isCollapsed: boolean
 }
@@ -107,11 +108,17 @@ const TOOLTIP_ENTITY_VALUES: Record<string, string> = {
 
 const treeRows = computed<InspectorTreeRow[]>(() => {
   const rows: InspectorTreeRow[] = []
+  // Plugins may reuse an id in two branches; the scroller needs a key per row.
+  const seen = new Map<string, number>()
 
   const visit = (node: InspectorTreeNode, depth: number, parentId?: string) => {
     const hasChildren = node.hasChildren ?? !!node.children?.length
     const isCollapsed = hasChildren && isTreeNodeCollapsed(node, depth)
-    rows.push({ ...node, depth, parentId, hasChildren, isCollapsed })
+    const id = String(node.id)
+    const nth = seen.get(id) ?? 0
+    seen.set(id, nth + 1)
+    const rowKey = `${nth}:${id}`
+    rows.push({ ...node, depth, parentId, hasChildren, isCollapsed, rowKey })
 
     if (!hasChildren || isCollapsed) return
     node.children?.forEach((child) => visit(child, depth + 1, node.id))
@@ -425,7 +432,7 @@ function getActionButtonClass(action: InspectorTreeAction): string {
         list-class="overflow-visible!"
         :items="treeRows"
         :item-size="24"
-        key-field="id"
+        key-field="rowKey"
         :buffer="288"
         :prerender="24"
       >
