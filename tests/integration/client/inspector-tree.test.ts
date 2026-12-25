@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import type { DirectiveBinding } from 'vue'
 import { describe, expect, it } from 'vitest'
 import InspectorTree from '../../../packages/client/src/components/common/InspectorTree.vue'
@@ -83,6 +83,28 @@ describe('InspectorTree', () => {
     await rows[1]!.trigger('click')
 
     expect(wrapper.emitted('select')).toEqual([['child']])
+    wrapper.unmount()
+  })
+
+  it('renders every row when two branches share a node id', async () => {
+    // vee-validate ids a field path group by the path alone, so two forms collide.
+    const form = (id: string) => ({
+      id,
+      label: id,
+      children: [
+        { id: 'address', label: 'address', children: [{ id: `${id}-street`, label: 'street' }] },
+      ],
+    })
+    const nodes = () => [form('billing'), form('shipping')]
+    const wrapper = mount(InspectorTree, {
+      global: { directives: { tooltip: {} } },
+      props: { defaultExpandDepth: 3, filter: '', nodes: nodes(), refreshVisible: false },
+    })
+    await flushPromises()
+    await wrapper.setProps({ nodes: nodes() })
+    await flushPromises()
+
+    expect(wrapper.findAll('[role="treeitem"]')).toHaveLength(6)
     wrapper.unmount()
   })
 
