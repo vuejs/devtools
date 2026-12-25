@@ -31,7 +31,7 @@ describe('Vue DevTools dock registration', () => {
     expect(register).toHaveBeenCalledWith({
       category: 'framework',
       clientScript: { importFrom: clientScriptUrl, eager: true },
-      icon: 'logos:vue',
+      icon: `${clientUrl}vue.svg`,
       id: 'vue-devtools',
       frameId: 'vue-devtools',
       title: 'Vue DevTools',
