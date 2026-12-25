@@ -94,7 +94,8 @@ function selectMeta(meta: Record<string, unknown> | undefined) {
 }
 
 function parseExpressRoute(path: string): string[] {
-  return path.split(/(:\w+[?*+]?(?:\([^)]*\))?[?*+]?)/).filter(Boolean)
+  // `\)` does not close a custom regex, as in vue-router's path tokenizer.
+  return path.split(/(:\w+[?*+]?(?:\((?:\\\)|[^)])*\))?[?*+]?)/).filter(Boolean)
 }
 
 function hasRouteParams(route: RouterRouteRecordSnapshot): boolean {
