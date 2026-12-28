@@ -177,6 +177,7 @@ export class ComponentTreeStore {
     interface SearchFrame {
       instance: InstanceRef
       parent: SearchFrame | undefined
+      record?: ComponentRecord
       inactive?: boolean
       tags?: ComponentSnapshot['tags']
       renderKey?: unknown
@@ -185,14 +186,13 @@ export class ComponentTreeStore {
     const materializeChain = (frame: SearchFrame): ComponentRecord | undefined => {
       const chain: SearchFrame[] = []
       let current: SearchFrame | undefined = frame
-      while (current) {
+      while (current && !current.record) {
         chain.push(current)
         current = current.parent
       }
-      let parentRecord: ComponentRecord | undefined
       for (let i = chain.length - 1; i >= 0; i--) {
         const entry = chain[i]!
-        parentRecord = this.registry.ensureComponent(
+        entry.record = this.registry.ensureComponent(
           app.id,
           entry.instance,
           entry.parent?.instance,
@@ -205,9 +205,9 @@ export class ComponentTreeStore {
           },
           domOrder,
         )
-        if (!parentRecord) return
+        if (!entry.record) return
       }
-      return parentRecord
+      return frame.record
     }
 
     const stack: SearchFrame[] = [{ instance: app.rootInstance, parent: undefined }]
