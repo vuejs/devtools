@@ -41,6 +41,7 @@
     "128": "icons/128.png"
   },
   "manifest_version": 3,
+  "message_serialization": "structured_clone",
   "name": "Vue.js devtools",
   "permissions": ["scripting"],
   "version": "9.0.0.0",
