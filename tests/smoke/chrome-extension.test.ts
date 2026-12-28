@@ -137,23 +137,75 @@ describe('Chrome MV3 extension smoke test', () => {
     await page.close()
   })
 
+  it('preserves typed state edits from the panel to the Vue app', async () => {
+    if (!context || !fixture || !serviceWorker) throw new Error('Smoke fixture did not start')
+
+    const page = await context.newPage()
+    const panel = await context.newPage()
+    try {
+      await page.goto(fixture.mainUrl)
+      await page.addScriptTag({
+        path: fileURLToPath(import.meta.resolve('vue/dist/vue.global.js')),
+      })
+      const state = await page.evaluateHandle(() => {
+        const { Vue } = window as typeof window & { Vue: typeof import('vue') }
+        const app = Vue.createApp({
+          data: () => ({
+            nan: 0,
+            positive: 0,
+            negative: 0,
+            date: new Date(0),
+            pattern: /old/,
+            big: 0n,
+          }),
+          render: () => null,
+        })
+        return app.mount(document.createElement('div')).$data
+      })
+      await waitForVueDetection(page)
+
+      // A standalone panel tab needs the inspected tab ID normally provided by DevTools.
+      const tabId = await getFixtureTabId(serviceWorker, page.url())
+      await panel.addInitScript((id) => {
+        const { chrome } = window as typeof window & { chrome: object }
+        Object.assign(chrome, { devtools: { inspectedWindow: { tabId: id } } })
+      }, tabId)
+      await panel.goto(
+        `chrome-extension://${new URL(serviceWorker.url()).host}/dist/app/panel/devtools-panel.html`,
+      )
+
+      const edits = {
+        nan: NaN,
+        positive: Infinity,
+        negative: -Infinity,
+        date: new Date('2026-01-01T00:00:00Z'),
+        pattern: /changed/gi,
+        big: 9007199254740993n,
+      }
+      for (const [key, value] of Object.entries(edits)) {
+        const row = panel.getByText(key, { exact: true }).locator('..')
+        await row.hover()
+        await row.getByRole('button', { name: 'Edit state value', exact: true }).click()
+        const input = row.getByRole('textbox')
+        await input.fill(value instanceof Date ? value.toISOString() : String(value))
+        await input.press('Enter')
+        await expect
+          .poll(() => state.jsonValue(), { timeout: 5_000 })
+          .toMatchObject({ [key]: value })
+      }
+    } finally {
+      await panel.close()
+      await page.close()
+    }
+  })
+
   it('collects only in the selected frame, and nowhere once the panel closes', async () => {
     if (!context || !fixture || !serviceWorker) throw new Error('Smoke fixture did not start')
 
     const page = await context.newPage()
     await page.goto(fixture.mainUrl)
     await waitForVueDetection(page)
-    const tabId = await serviceWorker.evaluate(async (pageUrl) => {
-      const tabs = await (
-        globalThis as typeof globalThis & {
-          chrome: {
-            tabs: { query(options: object): Promise<Array<{ id?: number; url?: string }>> }
-          }
-        }
-      ).chrome.tabs.query({})
-      return tabs.find((tab) => tab.url === pageUrl)?.id
-    }, page.url())
-    if (tabId == null) throw new Error('Unable to find fixture tab')
+    const tabId = await getFixtureTabId(serviceWorker, page.url())
 
     const collectingFrames = () =>
       Promise.all(
@@ -229,17 +281,7 @@ describe('Chrome MV3 extension smoke test', () => {
 
     const page = await context.newPage()
     await page.goto(fixture.subframeOnlyUrl)
-    const tabId = await serviceWorker.evaluate(async (pageUrl) => {
-      const tabs = await (
-        globalThis as typeof globalThis & {
-          chrome: {
-            tabs: { query(options: object): Promise<Array<{ id?: number; url?: string }>> }
-          }
-        }
-      ).chrome.tabs.query({})
-      return tabs.find((tab) => tab.url === pageUrl)?.id
-    }, page.url())
-    if (tabId == null) throw new Error('Unable to find subframe-only fixture tab')
+    const tabId = await getFixtureTabId(serviceWorker, page.url())
 
     // Ask the way the devtools page does, from an extension page.
     const extensionPage = await context.newPage()
@@ -285,6 +327,21 @@ describe('Chrome MV3 extension smoke test', () => {
     await page.close()
   })
 })
+
+async function getFixtureTabId(worker: Worker, url: string): Promise<number> {
+  const tabId = await worker.evaluate(async (pageUrl) => {
+    const tabs = await (
+      globalThis as typeof globalThis & {
+        chrome: {
+          tabs: { query(options: object): Promise<Array<{ id?: number; url?: string }>> }
+        }
+      }
+    ).chrome.tabs.query({})
+    return tabs.find((tab) => tab.url === pageUrl)?.id
+  }, url)
+  if (tabId == null) throw new Error('Unable to find fixture tab')
+  return tabId
+}
 
 async function waitForVueDetection(page: import('playwright').Page): Promise<void> {
   await page.waitForFunction(
