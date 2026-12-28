@@ -52,6 +52,15 @@ describe('CommandPalette', () => {
     expect(wrapper.get('dialog').element.open).toBe(false)
   })
 
+  it('opens with a non-Latin keyboard layout', async () => {
+    wrapper = mountPalette([command('components', 'Open Components', vi.fn())])
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'л', code: 'KeyK', ctrlKey: true }))
+    await flushPromises()
+
+    expect(wrapper.get('dialog').element.open).toBe(true)
+  })
+
   it('keeps the palette open and exposes command errors', async () => {
     const failure = vi.fn(async () => {
       throw new Error('Unable to inspect component')
