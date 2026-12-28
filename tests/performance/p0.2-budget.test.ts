@@ -7,6 +7,7 @@ import { resolveRuntimeBudget } from '../../packages/kit/src/runtime/budget'
 import { createRuntimePerformanceMonitor } from '../../packages/kit/src/runtime/performance'
 import { createDevtoolsRuntime } from '../../packages/kit/src/runtime/runtime'
 import { createRuntimeEventBuffer } from '../../packages/kit/src/rpc/event-buffer'
+import { parseDevtoolsRpcEventBatch } from '../../packages/kit/src/rpc/types'
 import { createComponentTreeFixture } from '../fixtures'
 
 const MAX_TREE_SNAPSHOT_MS = 500
@@ -55,11 +56,13 @@ describe('P0.2 performance budgets', () => {
   })
 
   it('bounds a 1k events-per-second burst and drains its buffer', async () => {
-    const emitted = vi.fn(async () => {})
+    const batches: string[] = []
     const monitor = createRuntimePerformanceMonitor(true)
     const buffer = createRuntimeEventBuffer({
       budget: resolveRuntimeBudget(),
-      emit: emitted,
+      async emit(batch) {
+        batches.push(batch)
+      },
       now: () => 1_000,
       performance: monitor,
       setBackpressurePaused: vi.fn(),
@@ -82,14 +85,13 @@ describe('P0.2 performance budgets', () => {
     expect(enqueueDuration).toBeLessThan(MAX_EVENT_BURST_MS)
 
     await buffer.flush()
-    expect(emitted).toHaveBeenCalledTimes(501)
-    expect(emitted).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'timeline:eventsLimited',
-        layerId: 'benchmark',
-        dropped: 500,
-      }),
-    )
+    expect(batches.flatMap(parseDevtoolsRpcEventBatch)).toMatchObject([
+      { type: 'timeline:eventsLimited', layerId: 'benchmark', dropped: 500 },
+      ...Array.from({ length: 500 }, (_, index) => ({
+        type: 'timeline:eventAdded',
+        title: `event ${index}`,
+      })),
+    ])
     expect(monitor.snapshot()).toMatchObject({ bufferedBytes: 0, bufferedEvents: 0 })
   })
 
