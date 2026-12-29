@@ -155,6 +155,11 @@ function writeEditableValue(target: unknown, field: string, value: unknown): boo
     const values = Array.from(rawTarget.values())
     if (index < 0 || index >= values.length) return false
     const collection = target as Set<unknown>
+    // Rebuilding with a duplicate would silently remove an entry.
+    if (collection.has(value)) {
+      const current = values[index]
+      return current === value || Object.is(current, isReactive(collection) ? toRaw(value) : value)
+    }
     collection.clear()
     values.forEach((item, itemIndex) => collection.add(itemIndex === index ? value : item))
     return true
