@@ -1,6 +1,6 @@
 {
   "name": "@vue/devtools-monorepo",
-  "version": "9.0.0-rc.6",
+  "version": "9.0.0-rc.7",
   "private": true,
   "description": "DevTools for Vue.js",
   "keywords": [
