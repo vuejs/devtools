@@ -76,6 +76,8 @@ export class ComponentTreeStore {
   // independently of the cursor so cancellation cannot make them disappear.
   private pendingChildren = new Map<ComponentId, { appId: AppId; instances: Set<InstanceRef> }>()
   private pendingParents = new WeakMap<InstanceRef, ComponentId>()
+  // Children added or reactivated since their parent last ordered its children.
+  private unplacedChildren = new WeakSet<InstanceRef>()
 
   constructor(
     private readonly registry: RuntimeRegistry,
@@ -102,6 +104,12 @@ export class ComponentTreeStore {
       case 'component:update': {
         if (!record) return
         const patches = this.upsert(record, true, edits)
+        const patch = patches[0]
+        if (
+          patch?.op === 'insert' ||
+          (patch?.op === 'update' && patch.id === record.id && patch.changes.inactive === false)
+        )
+          this.unplacedChildren.add(record.instance)
         if (event.type === 'component:update') patches.push(...this.refreshChildOrder(record))
 
         const visible = this.getVisibleNodes(event.appId)
@@ -1433,12 +1441,14 @@ export class ComponentTreeStore {
 
     const sort = () => [...ids].sort((a, b) => compareComponentOrder(nodes.get(a), nodes.get(b)))
     let before: ComponentId[] | undefined
+    let hasUnplaced = false
     const patches: ComponentTreePatch[] = []
     const cache = new ComponentDomOrderCache()
     for (const id of ids) {
       const child = this.registry.getComponent(id, parent.appId)
       const node = nodes.get(id)
       if (!child || !node) continue
+      hasUnplaced ||= this.unplacedChildren.has(child.instance)
       this.registry.refreshDomOrder(child, cache)
       // A parent's render only moves its children. Their other fields change through
       // their own events, so compare position only instead of rebuilding each snapshot.
@@ -1455,12 +1465,39 @@ export class ComponentTreeStore {
       nodes.set(id, { ...node, ...changes })
       patches.push({ op: 'update', id, changes })
     }
-    if (!before) return patches
-    const after = sort()
-    if (after.some((id, index) => id !== before[index])) {
+    const placement = hasUnplaced ? this.placeChildren(parent) : undefined
+    const after = before && sort()
+    if (after?.some((id, index) => id !== before![index])) {
       patches.push({ op: 'reorder', parentId: parent.id, children: after })
+    } else if (placement) {
+      patches.push(placement)
     }
     return patches
+  }
+
+  // The panel appends an inserted child, but its siblings may not have moved, e.g. when a
+  // `v-if` replaces its placeholder comment. Use the VNode order: teleported, text and empty
+  // roots have no comparable DOM position. Vapor blocks do not keep that order.
+  private placeChildren(parent: ComponentRecord): ComponentTreePatch | undefined {
+    if (isVaporInstance(parent.instance)) return
+    const nodes = this.getNodes(parent.appId)
+    const children: ComponentId[] = []
+    let end = 0
+    let isPlacing = false
+    for (const { instance, inactive } of this.registry.getComponentChildren(parent)) {
+      const id = this.registry.getComponentId(instance)
+      if (!id || !nodes.has(id)) continue
+      if (this.unplacedChildren.delete(instance)) {
+        children.push(id)
+        isPlacing = true
+      } else if (children.length) {
+        children.push(id)
+        // List every inactive child, so none of them stays before the active one.
+        if (isPlacing || inactive) end = children.length
+        isPlacing = false
+      }
+    }
+    if (end) return { op: 'reorder', parentId: parent.id, children: children.slice(0, end) }
   }
 
   private upsert(
