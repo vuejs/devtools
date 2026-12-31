@@ -69,6 +69,7 @@ export class ComponentTreeStore {
   private childrenByApp = new Map<AppId, Map<ComponentId | undefined, Set<ComponentId>>>()
   private visibleNodesByApp = new Map<AppId, Set<ComponentId>>()
   private expandedNodesByApp = new Map<AppId, Set<ComponentId>>()
+  private searchGenerations = new Map<AppId, number>()
   private expansionSeed = 0
   private expansions = new Map<string, ComponentExpansion>()
   // Pagination materializes only part of a parent's children. Retain the rest
@@ -162,9 +163,24 @@ export class ComponentTreeStore {
   search(
     appId: AppId | undefined,
     needle: string | ((node: ComponentSnapshot) => boolean),
+    limit?: number,
+    includeAncestors?: boolean,
+  ): ComponentTreeSnapshot
+  search(
+    appId: AppId | undefined,
+    needle: string | ((node: ComponentSnapshot) => boolean),
+    limit: number | undefined,
+    includeAncestors: boolean | undefined,
+    options: { slice: true },
+  ): Promise<ComponentTreeSnapshot>
+  search(
+    appId: AppId | undefined,
+    needle: string | ((node: ComponentSnapshot) => boolean),
     limit = SEARCH_LIMIT,
     includeAncestors = false,
-  ): ComponentTreeSnapshot {
+    options?: { slice?: boolean },
+  ): ComponentTreeSnapshot | Promise<ComponentTreeSnapshot> {
+    if (options?.slice) return this.searchSliced(appId, needle, limit, includeAncestors)
     const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
     if (!app?.rootInstance) return { appId: app?.id ?? appId, version: 0, nodes: [] }
     const query = typeof needle === 'string' ? needle.toLowerCase() : needle
@@ -258,6 +274,127 @@ export class ComponentTreeStore {
     }
 
     return { appId: app.id, version: this.appVersions.get(app.id) ?? 0, nodes: [...nodes.values()] }
+  }
+
+  private async searchSliced(
+    appId: AppId | undefined,
+    needle: string | ((node: ComponentSnapshot) => boolean),
+    limit: number,
+    includeAncestors: boolean,
+  ): Promise<ComponentTreeSnapshot> {
+    const app = appId ? this.registry.getApp(appId) : this.registry.listApps()[0]
+    if (!app?.rootInstance) return { appId: app?.id ?? appId, version: 0, nodes: [] }
+    const generation = (this.searchGenerations.get(app.id) ?? 0) + 1
+    this.searchGenerations.set(app.id, generation)
+    const retired = () =>
+      this.registry.getApp(app.id) !== app || this.searchGenerations.get(app.id) !== generation
+
+    const query = typeof needle === 'string' ? needle.toLowerCase() : needle
+    const nodes = new Map<ComponentId, ComponentSnapshot>()
+    const seen = new Set<InstanceRef>()
+    const checkpoint = createTreeSlice()
+    const domOrder = new ComponentDomOrderCache(true)
+    const time = Date.now()
+    let hits = 0
+
+    interface SearchFrame {
+      instance: InstanceRef
+      parent: SearchFrame | undefined
+      inactive?: boolean
+      tags?: ComponentSnapshot['tags']
+      renderKey?: unknown
+    }
+
+    const materializeChain = (frame: SearchFrame): ComponentRecord | undefined => {
+      const chain: SearchFrame[] = []
+      let current: SearchFrame | undefined = frame
+      while (current) {
+        chain.push(current)
+        current = current.parent
+      }
+      let parentRecord: ComponentRecord | undefined
+      for (let i = chain.length - 1; i >= 0; i--) {
+        const entry = chain[i]!
+        parentRecord = this.registry.ensureComponent(
+          app.id,
+          entry.instance,
+          entry.parent?.instance,
+          time,
+          undefined,
+          {
+            inactive: entry.inactive,
+            tags: entry.tags,
+            renderKey: entry.renderKey,
+          },
+          domOrder,
+        )
+        if (!parentRecord) return
+      }
+      return parentRecord
+    }
+
+    try {
+      const stack: SearchFrame[] = [{ instance: app.rootInstance, parent: undefined }]
+      while (stack.length && hits < limit && !retired()) {
+        const frame = stack.pop()!
+        if (seen.has(frame.instance) || !this.registry.isInstanceInspectable(frame.instance))
+          continue
+        seen.add(frame.instance)
+
+        let matched = false
+        if (typeof query === 'function') {
+          const parentId = frame.parent
+            ? this.registry.getComponentId(frame.parent.instance)
+            : undefined
+          const candidate = this.registry.readLightweightSnapshot(app, frame.instance, parentId, {
+            inactive: frame.inactive,
+            tags: frame.tags,
+            renderKey: frame.renderKey,
+          })
+          matched = query(candidate)
+        } else {
+          const { name, file } = this.registry.readInstanceNameAndFile(frame.instance)
+          matched =
+            name.toLowerCase().includes(query) || (file?.toLowerCase().includes(query) ?? false)
+        }
+
+        if (matched) {
+          const record = materializeChain(frame)
+          if (record && !record.hidden) {
+            const path = includeAncestors ? this.componentPath(app.id, record.id) : [record]
+            for (const entry of path) {
+              if (!nodes.has(entry.id)) nodes.set(entry.id, this.toSnapshot(entry))
+            }
+            if (++hits >= limit) break
+          }
+        }
+
+        const children = this.registry.getLiveInstanceChildren(frame.instance)
+        for (let i = children.length - 1; i >= 0; i--) {
+          const child = children[i]!
+          stack.push({
+            instance: child.instance,
+            parent: frame,
+            inactive: frame.inactive || child.inactive,
+            tags: child.tags,
+            renderKey: child.renderKey,
+          })
+        }
+
+        const pause = checkpoint()
+        if (pause) {
+          await pause
+          domOrder.preparePage()
+        }
+      }
+      return {
+        appId: app.id,
+        version: this.getVersion(app.id),
+        nodes: retired() ? [] : [...nodes.values()],
+      }
+    } finally {
+      domOrder.dispose()
+    }
   }
 
   // Panel filters can match tags added by async visitors. Visit before
