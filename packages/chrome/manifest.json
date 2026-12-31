@@ -5,7 +5,7 @@
       "48": "icons/48-gray.png",
       "128": "icons/128-gray.png"
     },
-    "default_popup": "app/popups/not-found.html",
+    "default_popup": "app/popups/popup.html",
     "default_title": "Vue DevTools"
   },
   "background": {

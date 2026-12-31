@@ -38,6 +38,7 @@ export default defineConfig([
     entry: {
       background: 'src/background/index.ts',
       'devtools-background': 'src/devtools/background.ts',
+      popup: 'src/popup/index.ts',
     },
     clean: true,
     define,

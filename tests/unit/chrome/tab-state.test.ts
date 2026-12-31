@@ -60,25 +60,40 @@ describe('Chrome tab detection aggregation', () => {
   })
 })
 
-describe('Chrome tab action reset', () => {
+describe('Chrome tab action icon, popup, and badge', () => {
   const setIcon = vi.fn()
   const setPopup = vi.fn()
+  const setBadgeText = vi.fn()
+  const setBadgeBackgroundColor = vi.fn()
+  const setBadgeTextColor = vi.fn()
+
+  function stubChromeAction() {
+    vi.stubGlobal('chrome', {
+      action: { setBadgeBackgroundColor, setBadgeText, setBadgeTextColor, setIcon, setPopup },
+      runtime: { getURL: (path: string) => `chrome-extension://id/${path}` },
+    })
+  }
 
   afterEach(() => {
     setIcon.mockClear()
     setPopup.mockClear()
+    setBadgeText.mockClear()
+    setBadgeBackgroundColor.mockClear()
+    setBadgeTextColor.mockClear()
     vi.unstubAllGlobals()
   })
 
-  it('clears the toolbar icon when detection state is reset', () => {
-    vi.stubGlobal('chrome', {
-      action: { setIcon, setPopup },
-      runtime: { getURL: (path: string) => `chrome-extension://id/${path}` },
-    })
+  it('clears the toolbar icon and badge when detection state is reset', () => {
+    stubChromeAction()
 
-    updateTabDetectionState(7, 0, payload({ devtoolsEnabled: true, vueDetected: true }))
+    updateTabDetectionState(
+      7,
+      0,
+      payload({ appCount: 2, devtoolsEnabled: true, vueDetected: true }),
+    )
     setIcon.mockClear()
     setPopup.mockClear()
+    setBadgeText.mockClear()
 
     resetTabDetectionState(7)
 
@@ -91,8 +106,42 @@ describe('Chrome tab action reset', () => {
     expect(setPopup).toHaveBeenCalledWith(
       expect.objectContaining({
         tabId: 7,
-        popup: expect.stringContaining('not-found.html'),
+        popup: expect.stringContaining('app/popups/popup.html'),
       }),
     )
+    expect(setBadgeText).toHaveBeenCalledWith({ tabId: 7, text: '' })
+  })
+
+  it('shows app count badge when multiple apps are enabled and clears it for a single app', () => {
+    stubChromeAction()
+
+    updateTabDetectionState(
+      8,
+      0,
+      payload({ appCount: 1, devtoolsEnabled: true, vueDetected: true }),
+    )
+    expect(setBadgeText).toHaveBeenLastCalledWith({ tabId: 8, text: '' })
+
+    updateTabDetectionState(
+      8,
+      1,
+      payload({ appCount: 2, devtoolsEnabled: true, vueDetected: true }),
+    )
+    expect(setBadgeText).toHaveBeenLastCalledWith({ tabId: 8, text: '3' })
+    expect(setBadgeBackgroundColor).toHaveBeenLastCalledWith({ color: '#00895d', tabId: 8 })
+    expect(setBadgeTextColor).toHaveBeenLastCalledWith({ color: '#ffffff', tabId: 8 })
+  })
+
+  it('shows warning badge when Vue is detected with devtools disabled', () => {
+    stubChromeAction()
+
+    updateTabDetectionState(
+      9,
+      0,
+      payload({ appCount: 0, devtoolsEnabled: false, vueDetected: true }),
+    )
+
+    expect(setBadgeText).toHaveBeenLastCalledWith({ tabId: 9, text: '!' })
+    expect(setBadgeBackgroundColor).toHaveBeenLastCalledWith({ color: '#d97706', tabId: 9 })
   })
 })
