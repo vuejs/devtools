@@ -37,7 +37,7 @@ export function createVueDevToolsDockRegistrationPlugin(): PluginWithDevTools {
           id: DOCK_ENTRY_ID,
           title: 'Vue DevTools',
           category: 'framework',
-          icon: 'logos:vue',
+          icon: `${clientUrl}vue.svg`,
           type: 'iframe',
           url: clientUrl,
           frameId: DOCK_ENTRY_ID,

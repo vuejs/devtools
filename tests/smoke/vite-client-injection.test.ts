@@ -214,6 +214,8 @@ describe('Vite client injection', () => {
         const vueClientResponse = await fetch(`${origin}${scenario.base ?? '/'}__devtools__/`)
         expect(vueClientResponse.headers.get('content-type')).toContain('text/html')
         expect(await vueClientResponse.text()).toContain('<title>Vue DevTools</title>')
+        const dockIconResponse = await fetch(`${origin}${scenario.base ?? '/'}__devtools__/vue.svg`)
+        expect(dockIconResponse.headers.get('content-type')).toContain('image/svg+xml')
       } finally {
         await page.close()
         await server?.close()
