@@ -39,29 +39,19 @@ function isMacOS() {
         </div>
       </div>
 
-      <div class="flex flex-wrap gap-2">
-        <div
-          class="min-h-25 min-w-40 flex flex-1 flex-col items-center justify-center gap-2 rounded-1 border border-base bg-transparent p-4 color-inherit op50 shadow-[0_1px_3px_#00000012] saturate-0 transition-[opacity,filter,background,color] duration-200 hover:bg-green/10 hover:text-green-600 hover:op100 hover:saturate-100"
-        >
+      <div class="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-3">
+        <div class="overview-card">
           <div class="i-logos-vue text-3xl" />
           <code>v{{ vueVersion }}</code>
         </div>
 
-        <RouterLink
-          class="min-h-25 min-w-40 flex flex-1 flex-col items-center justify-center gap-2 rounded-1 border border-base bg-transparent p-4 color-inherit no-underline op50 shadow-[0_1px_3px_#00000012] saturate-0 transition-[opacity,filter,background,color] duration-200 hover:bg-lime/10 hover:text-lime-600 hover:op100 hover:saturate-100"
-          to="/pages"
-          replace
-        >
+        <RouterLink class="overview-card" to="/pages" replace>
           <div class="i-carbon-tree-view-alt text-3xl" />
           <div>{{ pageCount }} pages</div>
         </RouterLink>
 
-        <div class="min-w-40 flex flex-1 flex-col gap-2">
-          <RouterLink
-            class="min-h-25 flex flex-1 flex-col items-center justify-center gap-2 rounded-1 border border-base bg-transparent p-4 color-inherit no-underline op50 shadow-[0_1px_3px_#00000012] saturate-0 transition-[opacity,filter,background,color] duration-200 hover:bg-lime/10 hover:text-lime-600 hover:op100 hover:saturate-100"
-            to="/components"
-            replace
-          >
+        <div class="flex flex-col gap-2">
+          <RouterLink class="overview-card" to="/components" replace>
             <div class="i-carbon-assembly-cluster text-3xl" />
             <div v-if="totalComponents !== undefined">{{ totalComponents }} components</div>
             <div v-else>Components</div>
@@ -124,56 +114,40 @@ function isMacOS() {
       <div class="flex-auto" />
 
       <div
-        class="cursor-default flex flex-wrap items-center justify-center gap-1 pb-2 text-3.5 op40"
+        class="cursor-default flex flex-wrap items-center justify-center gap-1 pb-2 text-3.5 color-muted"
       >
         Press
         <template v-if="isMacOS()">
-          <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-            ⌘ Command
-          </kbd>
+          <kbd class="keycap">⌘ Command</kbd>
           <span>+</span>
-          <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">K</kbd>
+          <kbd class="keycap">K</kbd>
         </template>
         <template v-else>
-          <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-            Ctrl
-          </kbd>
+          <kbd class="keycap">Ctrl</kbd>
           <span>+</span>
-          <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">K</kbd>
+          <kbd class="keycap">K</kbd>
         </template>
         to toggle Command Palette
       </div>
 
       <template v-if="!isInChromePanel">
         <div
-          class="cursor-default flex flex-wrap items-center justify-center gap-1 pb-8 text-3.5 op40"
+          class="cursor-default flex flex-wrap items-center justify-center gap-1 pb-8 text-3.5 color-muted"
         >
           Press
           <template v-if="isMacOS()">
-            <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-              ⇧ Shift
-            </kbd>
+            <kbd class="keycap">⇧ Shift</kbd>
             <span>+</span>
-            <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-              ⌥ Option
-            </kbd>
+            <kbd class="keycap">⌥ Option</kbd>
             <span>+</span>
-            <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-              D
-            </kbd>
+            <kbd class="keycap">D</kbd>
           </template>
           <template v-else>
-            <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-              Shift
-            </kbd>
+            <kbd class="keycap">Shift</kbd>
             <span>+</span>
-            <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-              Alt
-            </kbd>
+            <kbd class="keycap">Alt</kbd>
             <span>+</span>
-            <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 font-[inherit]">
-              D
-            </kbd>
+            <kbd class="keycap">D</kbd>
           </template>
           to toggle DevTools
         </div>

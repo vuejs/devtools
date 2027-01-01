@@ -36,7 +36,7 @@ const {
     @click="onDialogClick"
   >
     <div class="max-h-[min(70vh,38rem)] flex flex-col">
-      <div class="border-b border-base px-4 py-3 flex items-center gap-3">
+      <div class="shrink-0 border-b border-b-solid border-base px-4 py-3 flex items-center gap-3">
         <button
           v-if="nested"
           class="h-7 w-7 shrink-0 border-0 rounded-1 bg-transparent color-muted flex items-center justify-center hover:bg-active hover:color-base"
@@ -59,14 +59,12 @@ const {
           aria-expanded="true"
           placeholder="Type a command..."
         />
-        <kbd class="rounded-1 border border-base bg-active px-1.5 py-0.5 text-xs color-muted">
-          Esc
-        </kbd>
+        <kbd class="keycap">Esc</kbd>
       </div>
 
       <div
         v-if="nested"
-        class="border-b border-base px-4 py-2 text-xs color-muted flex items-center gap-1"
+        class="border-b border-b-solid border-base px-4 py-2 text-xs color-muted flex items-center gap-1"
       >
         <span>Commands</span>
         <template v-for="segment of commandPath" :key="segment">
@@ -75,7 +73,7 @@ const {
         </template>
       </div>
 
-      <div id="command-palette-list" class="min-h-30 flex-auto overflow-auto p-2" role="listbox">
+      <div id="command-palette-list" class="min-h-0 flex-auto overflow-auto p-2" role="listbox">
         <template v-if="filteredCommands.length">
           <section v-for="[group, commands] of groupedCommands" :key="group" class="mb-2 last:mb-0">
             <h2 class="m-0 px-2 py-1 text-11px font-600 tracking-wide color-muted uppercase">
@@ -85,8 +83,12 @@ const {
               v-for="command of commands"
               :id="commandElementId(command.id)"
               :key="command.id"
-              class="w-full border-0 rounded-1 bg-transparent px-2 py-2 color-base flex items-center gap-3 text-left hover:bg-active"
-              :class="filteredCommands.indexOf(command) === selectedIndex ? 'bg-active' : ''"
+              class="w-full border-0 rounded-1 px-2 py-2 color-base flex items-center gap-3 text-left"
+              :class="
+                filteredCommands.indexOf(command) === selectedIndex
+                  ? 'bg-emerald-500/10'
+                  : 'bg-transparent hover:bg-active'
+              "
               :data-command-index="filteredCommands.indexOf(command)"
               role="option"
               type="button"
@@ -118,16 +120,20 @@ const {
 
       <div
         v-if="commandError"
-        class="border-t border-base bg-red-500/8 px-4 py-2 text-sm text-red-600 dark:text-red-300"
+        class="border-t border-t-solid border-base bg-red-500/8 px-4 py-2 text-sm text-red-600 dark:text-red-300"
         role="alert"
       >
         {{ commandError }}
       </div>
 
-      <footer class="border-t border-base px-4 py-2 text-xs color-muted flex items-center gap-3">
-        <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-        <span><kbd>Enter</kbd> Run</span>
-        <span><kbd>Esc</kbd> Close</span>
+      <footer
+        class="shrink-0 border-t border-t-solid border-base bg-subtle-muted px-3 py-2 text-xs color-muted flex items-center gap-3"
+      >
+        <span class="inline-flex items-center gap-1"
+          ><kbd class="keycap">↑</kbd><kbd class="keycap">↓</kbd> Navigate</span
+        >
+        <span class="inline-flex items-center gap-1"><kbd class="keycap">Enter</kbd> Run</span>
+        <span class="inline-flex items-center gap-1"><kbd class="keycap">Esc</kbd> Close</span>
       </footer>
     </div>
   </dialog>

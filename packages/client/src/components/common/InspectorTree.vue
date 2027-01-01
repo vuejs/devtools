@@ -358,13 +358,11 @@ function getActionButtonClass(action: InspectorTreeAction): string {
 </script>
 
 <template>
-  <div class="h-full min-h-0 flex flex-col p-2">
-    <div class="shrink-0 flex items-center gap-2 py-2">
-      <div
-        class="group relative min-w-0 flex flex-1 items-center justify-between gap-0.5 overflow-hidden rounded-1 border border-primary-100 px-3 py-0.75 color-base dark:border-gray-700"
-      >
+  <div class="h-full min-h-0 flex flex-col">
+    <div class="panel-toolbar">
+      <div class="inspector-search">
         <input
-          class="inspector-tree-search min-w-0 w-full border-0 bg-transparent p-0 outline-none text-3.5 color-inherit placeholder-color-gray-500 dark:placeholder-gray-300"
+          class="inspector-tree-search min-w-0 w-full border-0 bg-transparent p-0 outline-none text-3.5 color-inherit placeholder-neutral-500 dark:placeholder-neutral-400"
           :aria-label="placeholder"
           :placeholder="placeholder"
           :value="filter"
@@ -410,7 +408,7 @@ function getActionButtonClass(action: InspectorTreeAction): string {
 
     <div
       ref="treeContainer"
-      class="min-h-0 flex-1 outline-none"
+      class="min-h-0 flex-1 px-1.5 py-1 outline-none"
       role="tree"
       @keydown="onTreeKeydown"
     >
@@ -421,7 +419,7 @@ function getActionButtonClass(action: InspectorTreeAction): string {
       <RecycleScroller
         v-else-if="treeRows.length"
         ref="treeScroller"
-        class="h-full min-h-0 select-none overflow-auto pb-2"
+        class="h-full min-h-0 select-none overflow-auto"
         list-class="overflow-visible!"
         :items="treeRows"
         :item-size="24"
@@ -432,10 +430,10 @@ function getActionButtonClass(action: InspectorTreeAction): string {
         <template #default="{ item: node }">
           <div
             :ref="(element) => setTreeRowElement(node.id, element)"
-            class="group h-22px min-w-max w-full cursor-pointer rounded-1 flex items-center leading-5 hover:bg-primary-300 dark:hover:bg-gray-600"
+            class="group box-border h-22px min-w-max w-full cursor-pointer rounded-1 flex items-center leading-5 hover:bg-active"
             :class="
               selectedNodeId === node.id
-                ? 'active bg-primary-600! text-white hover:bg-primary-600!'
+                ? 'active bg-primary-600! text-white'
                 : 'text-black dark:text-#dfe0e2'
             "
             :style="{ paddingLeft: `${node.depth * 15 + 4}px` }"
@@ -455,7 +453,7 @@ function getActionButtonClass(action: InspectorTreeAction): string {
           >
             <button
               v-if="node.hasChildren"
-              class="h-5 w-5 shrink-0 rounded border-0 bg-transparent op50 flex items-center justify-center transition-transform group-hover:op20 [.active_&]:op20"
+              class="h-5 w-5 shrink-0 rounded border-0 bg-transparent color-inherit op50 flex items-center justify-center transition-transform group-hover:op80 [.active_&]:op80"
               type="button"
               :title="node.isCollapsed ? 'Expand' : 'Collapse'"
               :aria-label="node.isCollapsed ? 'Expand' : 'Collapse'"
@@ -471,12 +469,12 @@ function getActionButtonClass(action: InspectorTreeAction): string {
 
             <span v-if="componentLabels" class="font-state-field text-3.5">
               <span
-                class="text-gray-400 dark:text-gray-600 group-hover:text-white group-hover:op50"
+                class="text-gray-400 dark:text-gray-600"
                 :class="selectedNodeId === node.id ? 'text-white! op50!' : ''"
                 >&lt;</span
               >
               <span
-                class="whitespace-nowrap group-hover:text-white"
+                class="whitespace-nowrap"
                 :class="selectedNodeId === node.id ? 'text-white' : ''"
               >
                 {{ node.label }}
@@ -489,7 +487,7 @@ function getActionButtonClass(action: InspectorTreeAction): string {
                 key={{ node.renderKey }}
               </span>
               <span
-                class="text-gray-400 dark:text-gray-600 group-hover:text-white group-hover:op50"
+                class="text-gray-400 dark:text-gray-600"
                 :class="selectedNodeId === node.id ? 'text-white! op50!' : ''"
                 >&gt;</span
               >
