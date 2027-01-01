@@ -1,6 +1,7 @@
 import type { MaybeRefOrGetter } from 'vue'
 import type { DevtoolsCommand } from './commands'
 import { computed, nextTick, onMounted, onUnmounted, ref, toValue, watch } from 'vue'
+import { isLetterKey } from '../utils/shortcuts'
 import { filterDevtoolsCommands } from './commands'
 
 interface CommandLevel {
@@ -72,8 +73,11 @@ export function useCommandPalette(commands: MaybeRefOrGetter<readonly DevtoolsCo
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
-    const key = event.key.toLowerCase()
-    if (key === 'k' && !event.shiftKey && (event.metaKey || event.ctrlKey || event.altKey)) {
+    if (
+      isLetterKey(event, 'k') &&
+      !event.shiftKey &&
+      (event.metaKey || event.ctrlKey || event.altKey)
+    ) {
       event.preventDefault()
       event.stopPropagation()
       togglePalette()

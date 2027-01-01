@@ -13,6 +13,7 @@ import {
 } from '../composables/component-tree-preferences'
 import { useComponentTreeSearch, useDevtoolsClient } from '../composables/devtools-client'
 import { useDevtoolsSettings } from '../composables/settings'
+import { isLetterKey } from '../utils/shortcuts'
 
 interface ComponentPageAction {
   icon: string
@@ -257,7 +258,7 @@ function runComponentStateAction(index: number) {
 function handleComponentsKeydown(event: KeyboardEvent) {
   if (isEditableTarget(event.target)) return
 
-  if (event.key.toLowerCase() === 's' && (event.ctrlKey || event.metaKey)) {
+  if (isLetterKey(event, 's') && (event.ctrlKey || event.metaKey)) {
     event.preventDefault()
     void inspectComponent()
     return

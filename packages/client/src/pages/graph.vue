@@ -7,6 +7,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { buildComponentTree } from '../composables/component-tree'
 import { useComponentTreeSearch, useDevtoolsClient } from '../composables/devtools-client'
 import { graphError, graphPageOpen } from '../composables/devtools-state'
+import { isLetterKey } from '../utils/shortcuts'
 
 interface GraphPageAction {
   icon: string
@@ -97,7 +98,7 @@ function runComponentTreeAction(index: number) {
 function handleGraphKeydown(event: KeyboardEvent) {
   if (isEditableTarget(event.target)) return
 
-  if (event.key.toLowerCase() === 's' && (event.ctrlKey || event.metaKey)) {
+  if (isLetterKey(event, 's') && (event.ctrlKey || event.metaKey)) {
     event.preventDefault()
     void inspectComponent()
     return
