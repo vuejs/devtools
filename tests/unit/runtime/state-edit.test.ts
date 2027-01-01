@@ -135,6 +135,23 @@ describe('collection state editing', () => {
     expect(resolvePath({ map }, ['map', 'newProp1'])).toEqual({ found: true, value: 'symbol' })
   })
 
+  it('rejects a Set edit that would discard another entry', () => {
+    const set = reactive(new Set(['first', 'second', 'third']))
+    expect(setStateValue({ set }, ['set', '0'], 'third')).toBe(false)
+    expect([...set]).toEqual(['first', 'second', 'third'])
+  })
+
+  it('accepts unchanged Set entries using Set equality', () => {
+    const set = new Set([NaN, 0])
+    expect(setStateValue({ set }, ['set', '0'], NaN)).toBe(true)
+    expect(setStateValue({ set }, ['set', '1'], -0)).toBe(true)
+    expect([...set]).toEqual([NaN, 0])
+
+    const original = { id: 1 }
+    const objects = reactive(new Set([original]))
+    expect(setStateValue({ objects }, ['objects', '0'], reactive(original))).toBe(true)
+  })
+
   it.each(['native', 'legacy'])('notifies effects through %s collection edits', (mode) => {
     const map = reactive(new Map([['x', 1]]))
     const set = reactive(new Set([1]))
