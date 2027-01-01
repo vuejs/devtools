@@ -27,11 +27,13 @@ const routerSnapshot = ref<RouterSnapshotMessage>({
   ],
 })
 
+const navigateRoute = vi.hoisted(() => vi.fn(async (_path: string) => {}))
+
 vi.mock('../../../packages/client/src/composables/devtools-client', () => ({
   useDevtoolsClient: () => ({
     error: ref(''),
     getMatchedRoutes: vi.fn(async () => []),
-    navigateRoute: vi.fn(async () => {}),
+    navigateRoute,
     routerSnapshot,
     selectedAppId: ref('app:0'),
   }),
@@ -42,11 +44,11 @@ import Pages from '../../../packages/client/src/pages/pages.vue'
 let wrapper: ReturnType<typeof mount> | undefined
 afterEach(() => wrapper?.unmount())
 
-function mountPages() {
+function mountPages(stubs = {}) {
   return mount(Pages, {
     global: {
       directives: { tooltip: {} },
-      stubs: { Dropdown: { template: '<div><slot /></div>' } },
+      stubs: { Dropdown: { template: '<div><slot /></div>' }, ...stubs },
     },
   })
 }
@@ -74,5 +76,22 @@ describe('Pages routes', () => {
     wrapper = mountPages()
 
     expect(routeRows().filter((row) => row.status === 'active')).toHaveLength(2)
+  })
+
+  it.each([
+    ['/:custom(something-(?:nested|other\\))', ['something-other'], '/something-other'],
+    ['/:lang((?:en|ru\\))?/:id(\\d+)', ['ru', '7'], '/ru/7'],
+  ])('navigates to %s with the filled params', async (path, values, expected) => {
+    routerSnapshot.value = { ...routerSnapshot.value, routes: [{ path }] }
+    wrapper = mountPages({
+      VDropdown: { template: '<div><slot name="popper" :hide="() => {}" /></div>' },
+    })
+
+    const inputs = wrapper.findAll('form input')
+    expect(inputs).toHaveLength(values.length)
+    for (const [i, value] of values.entries()) await inputs[i]!.setValue(value)
+    await wrapper.get('form').trigger('submit')
+
+    expect(navigateRoute).toHaveBeenLastCalledWith(expected)
   })
 })
