@@ -198,6 +198,25 @@ function clearEvents() {
   selectedEventId.value = undefined
 }
 
+function exportPerformanceEvents() {
+  const events = selectedLayerEvents.value
+  if (activeTimelineLayer.value !== 'performance' || events.length === 0) return
+
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(events, null, 2)], { type: 'application/json' }),
+  )
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'vue-devtools-performance.json'
+  document.body.append(link)
+  try {
+    link.click()
+  } finally {
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+}
+
 function createEventInfoRows(event: TimelineEventRow): InfoRow[] {
   const rows: InfoRow[] = [
     { key: 'title', value: event.title ?? event.label },
@@ -353,6 +372,17 @@ onUnmounted(() => {
                   "
                   aria-hidden="true"
                 />
+              </button>
+              <button
+                v-if="activeTimelineLayer === 'performance'"
+                v-tooltip.bottom-end="'Export performance events as JSON'"
+                class="h-6 w-6 border-0 bg-transparent p-0 color-muted flex items-center justify-center hover:color-base disabled:op50"
+                type="button"
+                aria-label="Export performance events as JSON"
+                :disabled="!selectedLayerEvents.length"
+                @click="exportPerformanceEvents"
+              >
+                <span class="i-ic-baseline-download text-xl" aria-hidden="true" />
               </button>
               <button
                 v-tooltip.bottom-end="'Clear all timelines'"
