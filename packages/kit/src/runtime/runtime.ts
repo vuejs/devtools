@@ -319,7 +319,7 @@ export function createDevtoolsRuntime(options: CreateDevtoolsRuntimeOptions = {}
         !event.instanceId &&
         event.instance &&
         !registry.getComponentId(event.instance) &&
-        !components.isPendingChild(event.instance)
+        !components.isPendingChild(event.instance, event.appId, event.parent)
       ) {
         events.dispatch(event)
         return

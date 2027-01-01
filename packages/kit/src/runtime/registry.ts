@@ -45,6 +45,12 @@ export interface RefreshComponentTreeOptions {
   rootComponentId?: ComponentId
   time?: number
   continueAfter?: (record: ComponentRecord, depth: number) => boolean
+  /** Optional early-pruning hook called before walking a node's children. Returning false aborts the walk. */
+  shouldWalkChildren?: (
+    parent: ComponentRecord,
+    children: WalkedComponentChild[],
+    childDepth: number,
+  ) => boolean
 }
 
 export interface AppRecord {
@@ -395,6 +401,10 @@ export class RuntimeRegistry {
       if (depth >= maxDepth) return
 
       const children = this.getInstanceChildren(instance)
+      if (children.length && options.shouldWalkChildren?.(record, children, depth + 1) === false) {
+        stopped = true
+        return
+      }
 
       for (const child of children) {
         if (stopped) break
@@ -629,6 +639,10 @@ export class RuntimeRegistry {
 
   isInstanceInspectable(instance: InstanceRef): boolean {
     return !isBeingDestroyed(instance) && !isComponentHidden(instance)
+  }
+
+  isInstanceHidden(instance: InstanceRef): boolean {
+    return isComponentHidden(instance)
   }
 
   readInstanceNameAndFile(instance: InstanceRef): { name: string; file?: string } {
